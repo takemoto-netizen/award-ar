@@ -55,7 +55,8 @@ const vert = /* glsl */ `
   uniform float uScatter;    // 0 → 1 : 散る
   uniform float uSize;
   uniform float uPixelRatio;
-  uniform float uFlow;       // 流れ場の周波数
+  uniform float uViewH;      // 描画バッファの高さ(px)
+  uniform float uFlow;      // 流れ場の周波数
   uniform float uSpreadDist; // 散る・集まる前の広がり距離
   varying float vLum;
   varying float vFade;
@@ -99,7 +100,11 @@ const vert = /* glsl */ `
 
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     gl_Position = projectionMatrix * mv;
-    gl_PointSize = uSize * uPixelRatio * (0.7 + 0.45 * aRand.x) * vis / max(-mv.z, 0.05);
+    // 画面上の大きさ(px) = ローカル空間の粒径 × モデルの拡大率 × (画面高/2) × proj[1][1] / 奥行き
+    // （MindAR は空間の単位が大きいので、奥行きだけで割ると極小になる。拡大率を掛けて補正する）
+    float worldScale = length(modelViewMatrix[0].xyz);
+    float px = uSize * worldScale * (uViewH * 0.5) * projectionMatrix[1][1] / max(-mv.z, 1e-3);
+    gl_PointSize = max(px * (0.7 + 0.45 * aRand.x), 2.0 * uPixelRatio) * step(0.001, vis) * (0.4 + 0.6 * vis);
   }
 `;
 
@@ -119,7 +124,7 @@ const frag = /* glsl */ `
 `;
 
 export class ParticleTrophy {
-  constructor({ count = 30000, size = 0.06 } = {}) {
+  constructor({ count = 30000, size = 0.02 } = {}) {
     const geo = new THREE.BufferGeometry();
     const target = sampleTrophy(count);
     const rand = new Float32Array(count * 4);
@@ -130,7 +135,7 @@ export class ParticleTrophy {
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.5, 0), 3);
     this.uniforms = {
       uTime: { value: 0 }, uForm: { value: 0 }, uScatter: { value: 0 },
-      uSize: { value: size * 300 }, uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+      uSize: { value: size }, uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) }, uViewH: { value: 800 },
       uFlow: { value: 6.0 }, uSpreadDist: { value: 0.45 },
       uColor: { value: new THREE.Color(0.35, 0.75, 1.0) },
       uAccent: { value: new THREE.Color(1.0, 0.8, 0.4) },

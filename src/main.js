@@ -20,7 +20,9 @@ holder.scale.setScalar(0.9);
 holder.add(trophy.points);
 
 let last = performance.now();
-function tick(renderFn) {
+const _sz = new THREE.Vector2();
+function tick(renderFn, renderer) {
+  if (renderer) { renderer.getDrawingBufferSize(_sz); trophy.uniforms.uViewH.value = _sz.y; }
   const now = performance.now();
   trophy.update(Math.min((now - last) / 1000, 0.05));
   last = now;
@@ -57,7 +59,7 @@ async function startDemo() {
   renderer.setAnimationLoop(() => tick(() => {
     demoRoot.rotation.y += 0.004;
     renderer.render(scene, camera);
-  }));
+  }, renderer));
 }
 
 async function startAR() {
@@ -81,7 +83,7 @@ async function startAR() {
     return;
   }
   hint.textContent = '賞状のマークにカメラをかざしてください';
-  renderer.setAnimationLoop(() => tick(() => renderer.render(scene, camera)));
+  renderer.setAnimationLoop(() => tick(() => renderer.render(scene, camera), renderer));
 }
 
 if (isAR) startAR(); else startDemo();

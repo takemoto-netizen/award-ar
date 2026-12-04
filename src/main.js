@@ -15,7 +15,7 @@ const container = document.getElementById('stage');
 const hint = document.getElementById('hint');
 const tapEl = document.getElementById('tap');
 const nameEl = document.getElementById('winner');
-nameEl.textContent = winner ? `${award.label}　${winner}` : '';
+if (nameEl) nameEl.textContent = winner ? `${award.label}　${winner}` : '';
 
 const trophy = new ParticleHolocron({ count: isAR ? 25000 : 40000, award });
 // アンカー空間は XY 平面がマーカー面、+Z が手前。粒の空間は Y 上なので X 軸まわりに 90°
@@ -38,7 +38,7 @@ function tick(renderFn, renderer) {
   trophy.update(Math.min((now - last) / 1000, 0.05));
   updateShadow();
   // 立方体が待機しているときだけ、タップの案内を出す
-  tapEl.style.opacity = (trophy.state === 'cube') ? 1 : 0;
+  if (tapEl) tapEl.style.opacity = (trophy.state === 'cube') ? 1 : 0; // 部品が無くても描画は止めない
   last = now;
   renderFn();
 }

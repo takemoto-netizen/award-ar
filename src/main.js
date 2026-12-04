@@ -1,19 +1,24 @@
 import * as THREE from 'three';
-import { ParticleTrophy, makeContactShadow } from './particles.js';
+import { ParticleHolocron, makeContactShadow } from './particles.js';
+import { AWARDS, DEFAULT_AWARD } from './awards.js';
 
+// URL: ?ar=1 でカメラ＋マーカー認識（無ければカメラ無しのデモ）
+//      &award=president|senmu|kanda|hayashi|mondo  賞の種類
+//      &name=受賞者名   &target=マーカー(.mind)のパス
 const params = new URLSearchParams(location.search);
-// ?ar=1 でカメラ＋マーカー認識。それ以外（または ?demo=1）はカメラ無しのデモ表示。
 const isAR = params.has('ar');
 const targetSrc = params.get('target') || './targets/marker.mind';
 const winner = params.get('name') || '';
+const award = AWARDS[params.get('award')] || AWARDS[DEFAULT_AWARD];
 
 const container = document.getElementById('stage');
 const hint = document.getElementById('hint');
+const tapEl = document.getElementById('tap');
 const nameEl = document.getElementById('winner');
-if (winner) nameEl.textContent = winner;
+nameEl.textContent = winner ? `${award.label}　${winner}` : '';
 
-const trophy = new ParticleTrophy({ count: isAR ? 25000 : 40000 });
-// アンカー空間は XY 平面がマーカー面、+Z が手前。トロフィーは Y 上なので X 軸まわりに 90°
+const trophy = new ParticleHolocron({ count: isAR ? 25000 : 40000, award });
+// アンカー空間は XY 平面がマーカー面、+Z が手前。粒の空間は Y 上なので X 軸まわりに 90°
 const holder = new THREE.Group();
 holder.rotation.x = Math.PI / 2;
 holder.scale.setScalar(0.9);
@@ -21,28 +26,24 @@ holder.add(trophy.points);
 
 const shadow = makeContactShadow(0.8);
 function updateShadow() {
-  const u = trophy.uniforms;
-  const f = Math.min(1, u.uForm.value * 1.3), s = u.uScatter.value;
-  shadow.material.opacity = f * f * (3 - 2 * f) * (1 - Math.min(1, s * 1.5));
+  const f = Math.min(1, trophy.uniforms.uForm.value * 1.3);
+  shadow.material.opacity = f * f * (3 - 2 * f);
 }
 
-let last = performance.now();
 const _sz = new THREE.Vector2();
+let last = performance.now();
 function tick(renderFn, renderer) {
   if (renderer) { renderer.getDrawingBufferSize(_sz); trophy.uniforms.uViewH.value = _sz.y; }
   const now = performance.now();
   trophy.update(Math.min((now - last) / 1000, 0.05));
   updateShadow();
+  // 立方体が待機しているときだけ、タップの案内を出す
+  tapEl.style.opacity = (trophy.state === 'cube') ? 1 : 0;
   last = now;
   renderFn();
 }
 
-// タップで 集まる ⇄ 散る
-function toggle() {
-  if (trophy.state === 'formed' || trophy.state === 'forming') trophy.scatter();
-  else if (trophy.state === 'hidden') trophy.form();
-}
-window.addEventListener('pointerdown', toggle);
+window.addEventListener('pointerdown', () => trophy.tap());
 
 async function startDemo() {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
@@ -53,7 +54,7 @@ async function startDemo() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 100);
   camera.position.set(0, 0.7, 2.6);
-  camera.lookAt(0, 0.4, 0);
+  camera.lookAt(0, 0.45, 0);
   const demoRoot = new THREE.Group();
   holder.rotation.x = 0; // デモでは Y 上のまま
   demoRoot.add(holder);
@@ -64,10 +65,10 @@ async function startDemo() {
     renderer.setSize(innerWidth, innerHeight);
     camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
   });
-  hint.textContent = 'デモ表示（カメラなし）｜タップで散る／集まる';
+  hint.textContent = `デモ表示（カメラなし）｜${award.label}`;
   setTimeout(() => trophy.form(), 400);
   renderer.setAnimationLoop(() => tick(() => {
-    demoRoot.rotation.y += 0.004;
+    demoRoot.rotation.y = Math.sin(performance.now() / 4000) * 0.5; // 少し揺らして見せる
     renderer.render(scene, camera);
   }, renderer));
 }
@@ -77,7 +78,7 @@ async function startAR() {
   const mindar = new MindARThree({
     container, imageTargetSrc: targetSrc,
     uiLoading: 'no', uiScanning: 'no', uiError: 'no',
-    // 追従フィルター。強く滑らかにすると遅れて「横滑り」して見えるので、MindAR の標準値を使う
+    // 追従フィルターは MindAR の標準値（強く滑らかにすると遅れて横滑りして見える）
     filterMinCF: 0.001, filterBeta: 1000,
     // 認識の取りこぼしを減らし、見失ってもすぐには消さない
     missTolerance: 5, warmupTolerance: 5,

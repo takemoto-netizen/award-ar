@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>marker compile</title>
+</head><body style="font-family:sans-serif">
+<p>マーカー画像 → .mind 変換（serve.ps1 経由で targets/ に保存）</p>
+<pre id="log">待機中</pre>
+<script type="module">
+import * as MA from 'https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image.prod.js';
+// 使い方: compile.html?img=marker_provisional.png&out=marker.mind
+const q = new URLSearchParams(location.search);
+const img = q.get('img') || 'marker_provisional.png', out = q.get('out') || 'marker.mind';
+const log = t => document.getElementById('log').textContent = t;
+window.addEventListener('load', async () => {
+  try {
+    const image = new Image(); image.src = '../targets/' + img;
+    await image.decode();
+    const C = MA.Compiler || (window.MINDAR && window.MINDAR.IMAGE && window.MINDAR.IMAGE.Compiler);
+    if (!C) throw new Error('Compiler not found; exports: ' + Object.keys(MA).join(','));
+    const c = new C();
+    await c.compileImageTargets([image], p => log('compiling ' + p.toFixed(0) + '%'));
+    const buf = await c.exportData();
+    const r = await fetch('../targets/' + out, { method: 'PUT', body: buf });
+    log(r.ok ? 'DONE ' + buf.byteLength + ' bytes -> targets/' + out : 'SAVE FAILED ' + r.status);
+  } catch (e) { log('ERROR ' + e); }
+});
+</script></body></html>

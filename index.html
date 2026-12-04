@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>AWARD AR</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05070d; overflow: hidden; font-family: system-ui, "Hiragino Sans", "Yu Gothic", sans-serif; }
+  #stage { position: fixed; inset: 0; }
+  #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 8vh; text-align: center; color: #cfe8ff; font-size: 15px; padding: 0 24px; text-shadow: 0 1px 6px #000; transition: opacity .4s; pointer-events: none; }
+  #winner { position: fixed; left: 0; right: 0; top: 6vh; text-align: center; color: #fff; font-size: 22px; letter-spacing: .12em; text-shadow: 0 0 12px #5bf; pointer-events: none; }
+</style>
+<!-- ライブラリは vendor/ に同梱（three.js 0.160.0、MindAR 1.2.5）。CDN が止まっても動くようにするため -->
+<!-- 相対パスなので、GitHub Pages のようにサブフォルダ（/award-ar/）に置いても動く -->
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.js",
+  "three/addons/": "./vendor/addons/",
+  "mindar-image-three": "./vendor/mindar-image-three.prod.js"
+} }
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<div id="winner"></div>
+<div id="hint">読み込み中…</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ParticleTrophy } from './particles.js';
+import { ParticleTrophy, makeContactShadow } from './particles.js';
 
 const params = new URLSearchParams(location.search);
 // ?ar=1 でカメラ＋マーカー認識。それ以外（または ?demo=1）はカメラ無しのデモ表示。
@@ -19,12 +19,20 @@ holder.rotation.x = Math.PI / 2;
 holder.scale.setScalar(0.9);
 holder.add(trophy.points);
 
+const shadow = makeContactShadow(0.8);
+function updateShadow() {
+  const u = trophy.uniforms;
+  const f = Math.min(1, u.uForm.value * 1.3), s = u.uScatter.value;
+  shadow.material.opacity = f * f * (3 - 2 * f) * (1 - Math.min(1, s * 1.5));
+}
+
 let last = performance.now();
 const _sz = new THREE.Vector2();
 function tick(renderFn, renderer) {
   if (renderer) { renderer.getDrawingBufferSize(_sz); trophy.uniforms.uViewH.value = _sz.y; }
   const now = performance.now();
   trophy.update(Math.min((now - last) / 1000, 0.05));
+  updateShadow();
   last = now;
   renderFn();
 }
@@ -49,6 +57,8 @@ async function startDemo() {
   const demoRoot = new THREE.Group();
   holder.rotation.x = 0; // デモでは Y 上のまま
   demoRoot.add(holder);
+  shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.002; // デモでは床に寝かせる
+  demoRoot.add(shadow);
   scene.add(demoRoot);
   addEventListener('resize', () => {
     renderer.setSize(innerWidth, innerHeight);
@@ -67,12 +77,17 @@ async function startAR() {
   const mindar = new MindARThree({
     container, imageTargetSrc: targetSrc,
     uiLoading: 'no', uiScanning: 'no', uiError: 'no',
-    filterMinCF: 0.0001, filterBeta: 0.001, // 小さいほど揺れが少ない（追従は遅くなる）
+    // 追従フィルター。強く滑らかにすると遅れて「横滑り」して見えるので、MindAR の標準値を使う
+    filterMinCF: 0.001, filterBeta: 1000,
+    // 認識の取りこぼしを減らし、見失ってもすぐには消さない
+    missTolerance: 5, warmupTolerance: 5,
   });
   const { renderer, scene, camera } = mindar;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const anchor = mindar.addAnchor(0);
   anchor.group.add(holder);
+  shadow.position.z = 0.002; // マーカー面のすぐ上
+  anchor.group.add(shadow);
   anchor.onTargetFound = () => { hint.style.opacity = 0; if (trophy.state === 'hidden') trophy.form(); };
   anchor.onTargetLost = () => { hint.style.opacity = 1; };
   try {

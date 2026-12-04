@@ -119,9 +119,23 @@ const frag = /* glsl */ `
     if (r > 1.0 || vFade < 0.01) discard;
     float a = pow(1.0 - r, 1.6);
     vec3 col = mix(uColor, uAccent, step(0.93, fract(vLum * 7.13))) * vLum;
-    gl_FragColor = vec4(col * a, a);
+    gl_FragColor = vec4(col * a * a, 0.0); // 以前の見た目（色×a²）を保つ
   }
 `;
+
+// 賞状の上の接地影（置いてある感じを出す）。マーカー面(XY平面)に敷く、通常合成の黒いぼかし円
+export function makeContactShadow(size = 0.75) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const g = cv.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+  grd.addColorStop(0, 'rgba(0,0,0,0.55)'); grd.addColorStop(0.55, 'rgba(0,0,0,0.25)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(cv);
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+  mesh.renderOrder = -1; // 粒より先に描く
+  return mesh;
+}
 
 export class ParticleTrophy {
   constructor({ count = 30000, size = 0.02 } = {}) {
@@ -142,7 +156,11 @@ export class ParticleTrophy {
     };
     const mat = new THREE.ShaderMaterial({
       vertexShader: vert, fragmentShader: frag, uniforms: this.uniforms,
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      // 加算合成（色だけ足す）。アルファは積み上げない：積むと背後のカメラ映像が暗く沈む（黒ずみの原因）
+      transparent: true, depthWrite: false, blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     });
     this.points = new THREE.Points(geo, mat);
     this.points.frustumCulled = false;

@@ -1,76 +1,126 @@
 import * as THREE from 'three';
-import { ParticleHolocron, makeContactShadow } from './particles.js';
+import { ParticleEmerge, ASPECT } from './emerge.js';
+import { PaperLift } from './lift.js';
+import { PaperPortal } from './portal.js';
+import { PaperSpace } from './space.js';
+import { TitlePeel, drawTitle } from './peel.js';
 import { AWARDS, DEFAULT_AWARD } from './awards.js';
+import { GlitchPlane, GlitchEnvelope } from './glitch.js';
 
 // URL: ?ar=1 でカメラ＋マーカー認識（無ければカメラ無しのデモ）
-//      &award=president|senmu|kanda|hayashi|mondo  賞の種類
+//      &award=best|unsung|rookie|president|senmu|kanda|hayashi|mondo  賞の種類
 //      &name=受賞者名   &target=マーカー(.mind)のパス
+//      &glitch=0 グリッチ無し  &step=粒の細かさ(px。小さいほど細かく重い)
 const params = new URLSearchParams(location.search);
 const isAR = params.has('ar');
-const targetSrc = params.get('target') || './targets/marker.mind';
+const targetSrc = params.get('target') || './targets/marker_a4.mind';
 const winner = params.get('name') || '';
 const award = AWARDS[params.get('award')] || AWARDS[DEFAULT_AWARD];
+const IMG = './targets/marker_a4.png';
 
 const container = document.getElementById('stage');
 const hint = document.getElementById('hint');
 const tapEl = document.getElementById('tap');
 const nameEl = document.getElementById('winner');
-if (nameEl) nameEl.textContent = winner ? `${award.label}　${winner}` : '';
+if (nameEl) nameEl.textContent = '';
+if (tapEl) tapEl.style.display = 'none';
 
-const trophy = new ParticleHolocron({ count: isAR ? 25000 : 40000, award });
-// アンカー空間は XY 平面がマーカー面、+Z が手前。粒の空間は Y 上なので X 軸まわりに 90°
-const holder = new THREE.Group();
-holder.rotation.x = Math.PI / 2;
-holder.scale.setScalar(0.9);
-holder.add(trophy.points);
+// &mode=portal（既定：紙が奥をのぞく窓になり、立体が奥行きを持って並ぶ） / lift（紙の絵が板になって浮く） / particles（粒子）
+const mode = ['space', 'portal', 'lift', 'particles'].includes(params.get('mode')) ? params.get('mode') : 'peel';
+const awardKey = AWARDS[params.get('award')] ? params.get('award') : DEFAULT_AWARD;
+const emerge = mode === 'peel' ? await TitlePeel.load(IMG, { award, awardKey })
+  : mode === 'space' ? await PaperSpace.load({ award })
+  : mode === 'portal' ? await PaperPortal.load(IMG)
+  : mode === 'lift' ? await PaperLift.load(IMG)
+  : await ParticleEmerge.load(IMG, { step: parseInt(params.get('step')) || (isAR ? 5 : 4) });
+console.log(mode, emerge.count);
+window.__fx = emerge;   // 確認用（コンソールから状態を見る・切り替える）
 
-const shadow = makeContactShadow(0.8);
-function updateShadow() {
-  const f = Math.min(1, trophy.uniforms.uForm.value * 1.3);
-  shadow.material.opacity = f * f * (3 - 2 * f);
-}
+// グリッチ（賞状の映像が壊れる）。板は賞状より少し大きい
+const glitchOn = params.get('glitch') === '1';   // 既定は無し（&glitch=1 で有効）
+const gs = parseFloat(params.get('gs')) || 1;
+const glitch = new GlitchPlane({ width: 1.1 * gs, height: (ASPECT + 0.1) * gs, tint: award.color });
+const glitchEnv = new GlitchEnvelope();
 
 const _sz = new THREE.Vector2();
 let last = performance.now();
-function tick(renderFn, renderer) {
-  if (renderer) { renderer.getDrawingBufferSize(_sz); trophy.uniforms.uViewH.value = _sz.y; }
+function tick(renderFn, renderer, camera) {
+  if (renderer) { renderer.getDrawingBufferSize(_sz); emerge.uniforms.uViewH.value = _sz.y; }
   const now = performance.now();
-  trophy.update(Math.min((now - last) / 1000, 0.05));
-  updateShadow();
-  // 立方体が待機しているときだけ、タップの案内を出す
-  if (tapEl) tapEl.style.opacity = (trophy.state === 'cube') ? 1 : 0; // 部品が無くても描画は止めない
+  emerge.update(Math.min((now - last) / 1000, 0.05), camera);
+  if (renderer) {
+    const t = emerge.uniforms.uTime.value;
+    const amt = glitchOn ? glitchEnv.value(emerge.state, t) : 0;
+    glitch.update(t, amt, renderer, glitchOn ? glitchEnv.scan : -1, glitchEnv.seed);
+  }
   last = now;
   renderFn();
 }
 
-window.addEventListener('pointerdown', () => trophy.tap());
+window.addEventListener('pointerdown', () => emerge.tap());
+
+// デモ用の仮の賞状（カメラ映像の代わり）：共通の絵柄の上に、賞名・名前・本文を描く
+function drawCertificate(img) {
+  const W = img.width, H = img.height;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  g.textAlign = 'center';
+  g.fillStyle = '#1a99b3'; g.font = '700 92px sans-serif'; g.textAlign = 'right';
+  g.fillText('Art be Crew', W * 0.94, H * 0.115);
+  g.fillStyle = '#000'; g.fillRect(W * 0.52, H * 0.135, W * 0.42, 34);
+  g.fillStyle = '#fff'; g.font = '700 22px sans-serif'; g.textAlign = 'center';
+  g.fillText('A W A R D S   2 0 2 6', W * 0.73, H * 0.135 + 26);
+  drawTitle(g, W, H, award, null, TitlePeel.titleImg);   // 賞名（剥がれる文字と、同じ描き方）
+  g.fillStyle = '#222'; g.font = '700 72px serif'; g.textAlign = 'center';
+  g.fillText(winner || '山田　太郎', W * 0.5, H * 0.60);
+  g.fillStyle = '#999'; g.fillRect(W * 0.2, H * 0.67, W * 0.6, 2);
+  g.fillStyle = '#222'; g.font = '26px serif'; g.textAlign = 'left';
+  ['この度の受賞、誠におめでとうございます。', '日頃の素晴らしい活躍と貢献に深く感謝するとともに、', '今後のさらなる飛躍を心よりお祈り申し上げます。']
+    .forEach((s, i) => g.fillText(s, W * 0.22, H * 0.74 + i * 44));
+  return c;
+}
 
 async function startDemo() {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+  const img = await new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.src = IMG; });
+  const cert = drawCertificate(img);
+  // 賞状と同じ縦横比の枠を、画面の中央に置く
+  const layout = () => {
+    let w = innerWidth, h = w * ASPECT;
+    if (h > innerHeight) { h = innerHeight; w = h / ASPECT; }
+    Object.assign(container.style, { inset: 'auto', left: '50%', top: '50%', width: w + 'px', height: h + 'px', transform: 'translate(-50%,-50%)' });
+    return [w, h];
+  };
+  let [w, h] = layout();
+  container.style.background = `#fff url(${cert.toDataURL()}) center / 100% 100% no-repeat`;
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  renderer.setSize(innerWidth, innerHeight);
-  renderer.setClearColor(0x05070d);
+  renderer.setSize(w, h);
+  renderer.setClearColor(0x000000, 0);
+  glitch.useCanvas(cert);
+  emerge.setVideo?.(glitch.uniforms.tVideo.value, null, null, cert);   // 映像の代わりに、背景と同じ画像
   container.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.01, 100);
-  camera.position.set(0, 0.7, 2.6);
-  camera.lookAt(0, 0.45, 0);
-  const demoRoot = new THREE.Group();
-  holder.rotation.x = 0; // デモでは Y 上のまま
-  demoRoot.add(holder);
-  shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.002; // デモでは床に寝かせる
-  demoRoot.add(shadow);
-  scene.add(demoRoot);
+  const fov = 40, camera = new THREE.PerspectiveCamera(fov, w / h, 0.01, 100);
+  const D = (ASPECT / 2) / Math.tan(THREE.MathUtils.degToRad(fov / 2)); // 賞状がちょうど枠いっぱいに見える距離
+  scene.add(emerge.group);
+  glitch.mesh.position.z = 0.001;
+  scene.add(glitch.mesh);
   addEventListener('resize', () => {
-    renderer.setSize(innerWidth, innerHeight);
-    camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+    [w, h] = layout(); renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
   });
-  hint.textContent = `デモ表示（カメラなし）｜${award.label}`;
-  setTimeout(() => trophy.form(), 400);
+  hint.textContent = `デモ表示（カメラなし）｜${award.label}　画面をタップで もう一度、落ちて噴き出す`;
+  // 板の演出では、背景（絵）が画面に固定のため、カメラは動かさない（&orbit=1 で動かす）
+  const fixed = params.has('still') || (mode === 'lift' && !params.has('orbit'));
+  setTimeout(() => emerge.form(), 500);
   renderer.setAnimationLoop(() => tick(() => {
-    demoRoot.rotation.y = Math.sin(performance.now() / 4000) * 0.5; // 少し揺らして見せる
+    const ts = performance.now();
+    const k = mode === 'particles' ? 1 : 0.45;   // 背景の絵は画面に固定なので、板・窓では揺れを小さく
+    const a = fixed ? 0 : Math.sin(ts / 2600) * 0.16 * k, b = fixed ? 0 : Math.cos(ts / 3300) * 0.07 * k;
+    camera.position.set(Math.sin(a) * D, Math.sin(b) * D, Math.cos(a) * Math.cos(b) * D);
+    camera.lookAt(0, 0, 0);
     renderer.render(scene, camera);
-  }, renderer));
+  }, renderer, camera));
 }
 
 async function startAR() {
@@ -86,10 +136,10 @@ async function startAR() {
   const { renderer, scene, camera } = mindar;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const anchor = mindar.addAnchor(0);
-  anchor.group.add(holder);
-  shadow.position.z = 0.002; // マーカー面のすぐ上
-  anchor.group.add(shadow);
-  anchor.onTargetFound = () => { hint.style.opacity = 0; if (trophy.state === 'hidden') trophy.form(); };
+  anchor.group.add(emerge.group);
+  glitch.mesh.position.z = 0.001;
+  anchor.group.add(glitch.mesh);
+  anchor.onTargetFound = () => { hint.style.opacity = 0; if (emerge.state === 'hidden' && !emerge._started) { emerge._started = true; emerge.form(); } };
   anchor.onTargetLost = () => { hint.style.opacity = 1; };
   try {
     await mindar.start();
@@ -98,8 +148,10 @@ async function startAR() {
     console.error(e);
     return;
   }
-  hint.textContent = '賞状のマークにカメラをかざしてください';
-  renderer.setAnimationLoop(() => tick(() => renderer.render(scene, camera), renderer));
+  glitch.useVideo(mindar.video, container);
+  emerge.setVideo?.(glitch.uniforms.tVideo.value, mindar.video, container, mindar.video);
+  hint.textContent = '賞状にカメラをかざしてください';
+  renderer.setAnimationLoop(() => tick(() => renderer.render(scene, camera), renderer, camera));
 }
 
 if (isAR) startAR(); else startDemo();

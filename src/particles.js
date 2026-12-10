@@ -170,6 +170,20 @@ export function makeContactShadow(size = 0.75) {
   return mesh;
 }
 
+// ホログラムの背面に敷く、暗い半透明の円（常にカメラを向く）。明るい紙の上で光が白飛びしないようにする
+export function makeBackdrop(size = 1.3) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const g = cv.getContext('2d');
+  const grd = g.createRadialGradient(64, 64, 6, 64, 64, 62);
+  grd.addColorStop(0, 'rgba(4,8,18,0.78)'); grd.addColorStop(0.6, 'rgba(4,8,18,0.62)'); grd.addColorStop(1, 'rgba(4,8,18,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
+  const mat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, depthTest: false, opacity: 0 });
+  const s = new THREE.Sprite(mat);
+  s.scale.set(size, size, 1);
+  s.renderOrder = -1;
+  return s;
+}
+
 export class ParticleHolocron {
   constructor({ count = 30000, size = 0.02, award } = {}) {
     const ringCount = Math.floor(count * 0.05);

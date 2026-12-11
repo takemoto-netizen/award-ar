@@ -151,6 +151,8 @@ const vertDust = /* glsl */ `
   attribute vec3 aN;
   attribute float aEdge;
   uniform float uGlow;
+  uniform float uBig;      // 浮かんだ文字の拡大率
+  uniform float uSet;      // 文字が着いてからの秒数（まだなら -1）
   varying float vEdge;
   varying float vFade;
   varying vec2 vScr;
@@ -158,6 +160,7 @@ const vertDust = /* glsl */ `
   varying float vSpark;
   varying float vSettle;
   varying vec3 vN;
+  varying float vHot;      // 光の走査線・着地の発光・きらめきの強さ
 
   float ss(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
 
@@ -167,12 +170,13 @@ const vertDust = /* glsl */ `
     vec4 rc = projectionMatrix * viewMatrix * rest;
     vScr = rc.xy / rc.w * 0.5 + 0.5;
 
-    // 左から順に、粒ごとにばらつきを持って、紙から離れる
-    float d = aUV.x * 0.46 + (1.0 - aUV.y) * 0.08 + aRand.x * 0.2;
+    // 左から順に、粒ごとにばらつきを持って、紙から離れる（波のように、時間差で立ち上がる）
+    float d = aUV.x * 0.62 + (1.0 - aUV.y) * 0.08 + aRand.x * 0.12;
     float q = ss((uQ - d) / 0.55);
     float sw = sin(3.14159 * q);
 
     vec3 loc = vec3(position.xy, position.z * mix(1.0, ss(q * 1.6), uGlow));
+    loc *= mix(1.0, uBig, ss(q));   // 浮かぶほど、大きくなる
     float a = uTilt * q;
     loc = vec3(loc.x, loc.y * cos(a) - loc.z * sin(a), loc.y * sin(a) + loc.z * cos(a));
     vec3 nrm = vec3(0.0, -sin(a), cos(a));
@@ -199,7 +203,18 @@ const vertDust = /* glsl */ `
     float settle = ss((q - 0.85) / 0.15) * ss(uQ - 0.9);
     vSettle = settle;
     vEdge = aEdge; vFade = ss((q - 0.03) / 0.25);
-    gl_PointSize = max(px * mix(mix(0.7 + 0.5 * aRand.x, 2.4, settle), (0.5 + 1.0 * aRand.x * aRand.x) * (1.0 + 2.0 * step(0.975, aRand.w)), uGlow), 1.0);
+    // 光の走査線：粒が紙を離れる瞬間に光る。左から右へ、帯のように走る
+    float rel = uQ - d;
+    float scan = exp(-pow((rel - 0.07) / 0.085, 2.0));
+    // 着地の発光：着いた瞬間に、全体がぱっと光り、すぐ落ち着く
+    float pulse = settle * step(0.0, uSet) * exp(-max(uSet, 0.0) * 1.7);
+    // きらめき：斜めの光が、文字の上を流れる（数秒おきに繰り返す）
+    float tt = mod(max(uSet - 0.5, 0.0), 6.5);
+    float gx = (-0.5 + tt * 0.85) * uBig * 0.72;
+    float glint = exp(-pow(((position.x + 0.5 * position.y) * uBig - gx) / (0.045 * uBig), 2.0)) * settle * step(0.5, uSet);
+    vHot = clamp(scan * 0.9 + pulse * 0.8 + glint, 0.0, 1.0);
+    float bigS = 1.0 + (pow(uBig, 0.75) - 1.0) * ss(q);
+    gl_PointSize = max(px * bigS * (1.0 + 0.9 * vHot) * mix(mix(0.7 + 0.5 * aRand.x, 2.4, settle), (0.5 + 1.0 * aRand.x * aRand.x) * (1.0 + 2.0 * step(0.975, aRand.w)), uGlow), 1.0);
   }
 `;
 const fragDust = /* glsl */ `
@@ -215,6 +230,7 @@ const fragDust = /* glsl */ `
   uniform float uGlow;
   varying float vEdge;
   varying float vFade;
+  varying float vHot;
   ${toVideo}
   void main() {
     vec2 dd = gl_PointCoord - 0.5;
@@ -228,7 +244,11 @@ const fragDust = /* glsl */ `
       col = mix(col, vec3(1.0), 0.55 * smoothstep(0.5, 0.0, r) * step(0.5, vSpark));
       float k = vLayer < 0.5 ? vFade : vFade * vFade;
       vec3 c = mix(vid, col, k);
-      gl_FragColor = vec4(c, a * (vLayer < 0.5 ? 1.0 : smoothstep(0.1, 0.6, vFade)) * mix(0.5, 1.0, vEdge));
+      // 光る瞬間：賞の色を明るく、点の芯は白く（白い紙の上でも見えるように、色を残す）
+      vec3 hot = mix(min(uBase * 1.35, vec3(1.0)), vec3(1.0, 0.97, 0.88), 0.35 + 0.65 * smoothstep(0.55, 0.0, r));
+      c = mix(c, hot, vHot);
+      float al = a * (vLayer < 0.5 ? 1.0 : smoothstep(0.1, 0.6, vFade)) * mix(0.5, 1.0, vEdge);
+      gl_FragColor = vec4(c, min(1.0, al * (1.0 + 1.2 * vHot)));
       return;
     }
     if (vSettle < 0.5 && length(dd) > 0.5) discard;
@@ -242,6 +262,53 @@ const fragDust = /* glsl */ `
     } else c = vLayer < 0.5 ? texture2D(tVideo, toVideo(vScr)).rgb : uSide * (1.0 - 0.04 * vLayer);
     c += vec3(0.25) * vSpark * (1.0 - vSettle);
     gl_FragColor = vec4(min(c, vec3(1.0)), 1.0);
+  }
+`;
+// 紙吹雪：着地の瞬間に、文字の位置から噴き上がり、ひらひら舞いながら、賞状へ落ちていく
+const vertConf = /* glsl */ `
+  uniform vec3 uHome;
+  uniform float uSet;
+  uniform float uTime;
+  uniform float uBig;
+  uniform float uViewH;
+  uniform vec3 uBase;
+  attribute vec4 aRand;
+  attribute vec3 aVel;
+  varying vec3 vCol;
+  varying float vA;
+  varying float vAng;
+  varying float vTw;
+  void main() {
+    float delay = aRand.x * 0.45;
+    float life = 3.4 + aRand.y * 1.6;
+    float t = uSet - 0.15 - delay;
+    if (uSet < 0.0 || t < 0.0 || t > life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vA = 0.0; vCol = vec3(0.0); vAng = 0.0; vTw = 0.0; return; }
+    vec3 p0 = uHome + vec3((aRand.z - 0.5) * 0.72 * uBig, (aRand.w - 0.5) * 0.08 * uBig, 0.0);
+    float drag = 1.0 - exp(-t * 1.6);
+    vec3 pos = p0 + aVel * drag / 1.6 + vec3(0.0, 0.0, -0.10 * t * t);
+    float ph = aRand.y * 40.0;
+    pos.x += 0.02 * sin(t * 4.0 + ph); pos.y += 0.02 * cos(t * 3.3 + ph);
+    pos.z = max(pos.z, 0.003);
+    vA = smoothstep(life, life - 0.9, t) * smoothstep(0.0, 0.12, t);
+    float pick = fract(aRand.x * 7.0 + aRand.w * 3.0);
+    vCol = pick < 0.4 ? uBase * 1.25 : (pick < 0.7 ? vec3(1.0, 0.82, 0.30) : (pick < 0.9 ? vec3(1.0, 0.96, 0.88) : uBase * 0.8 + 0.2));
+    vAng = t * (3.0 + 4.0 * aRand.z) + ph;
+    vTw = 0.55 + 0.45 * sin(t * 9.0 + ph);
+    vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+    gl_Position = projectionMatrix * mv;
+    float worldScale = length(modelViewMatrix[0].xyz);
+    gl_PointSize = max(1.0, 0.0065 * worldScale * (uViewH * 0.5) * projectionMatrix[1][1] / max(-mv.z, 1e-3) * (0.7 + 0.8 * aRand.w));
+  }
+`;
+const fragConf = /* glsl */ `
+  varying vec3 vCol; varying float vA; varying float vAng; varying float vTw;
+  void main() {
+    if (vA < 0.01) discard;
+    vec2 p = gl_PointCoord - 0.5;
+    float c = cos(vAng), s = sin(vAng);
+    p = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+    if (abs(p.x) > 0.5 || abs(p.y) > 0.22) discard;      // 細長い紙片
+    gl_FragColor = vec4(vCol * (0.65 + 0.5 * vTw), vA);
   }
 `;
 const vertCube = /* glsl */ `
@@ -533,7 +600,7 @@ export class TitlePeel {
       tVideo: { value: null }, uRect: { value: new THREE.Vector4(0, 0, 1, 1) },
       uGroupWorld: { value: this.group.matrixWorld }, uC0: { value: new THREE.Vector2(o.cx, o.cy) },
       uHome: { value: new THREE.Vector3(0, 0.0, 0.26) }, uQ: { value: 0 }, uTilt: { value: 0.9 }, uYaw: { value: 0 }, uTime: this.uniforms.uTime,
-      uSpacing: { value: SPACING },
+      uSpacing: { value: SPACING }, uBig: { value: parseFloat(new URLSearchParams(location.search).get("big")) || 1.6 }, uSet: { value: -1 },
     };
     this.paper = { value: new THREE.Vector3(0.96, 0.97, 0.98) };
     this.patchProg = { value: 0 };
@@ -546,7 +613,7 @@ export class TitlePeel {
     this.tilt = 0.9; this.yaw = 0;
 
     if (o.cubes) { this._buildCubes(o); this.state = 'hidden'; this.t0 = 0; this.T_FORM = 3.6; this.T_CLOSE = 2.4; return; }
-    if (o.samples) { this._buildDust(o); this.state = 'hidden'; this.t0 = 0; this.T_FORM = 3.6; this.T_CLOSE = 2.4; return; }
+    if (o.samples) { this._buildDust(o); this.state = 'hidden'; this.t0 = 0; this.T_FORM = 4.4; this.T_CLOSE = 2.4; return; }
     const geo = new THREE.PlaneGeometry(o.w, o.h, 110, 14);
     const mkVertexUniforms = (k) => ({ ...this.shared, uK: { value: k } });
     // 当て板
@@ -596,6 +663,24 @@ export class TitlePeel {
     });
     const patch = new THREE.Mesh(geoP, patchMat); patch.renderOrder = 1; patch.frustumCulled = false;
     this.group.add(pts);   // 印刷の賞名は消さない（当て板は使わない）
+    if (s.glow && !new URLSearchParams(location.search).has('noconf')) {
+      // 紙吹雪（着地の瞬間に噴き上がる）
+      const M = 360, cp = new Float32Array(M * 3), cr = new Float32Array(M * 4), cv = new Float32Array(M * 3);
+      for (let i = 0; i < M; i++) {
+        cr.set([Math.random(), Math.random(), Math.random(), Math.random()], i * 4);
+        cv.set([(Math.random() - 0.5) * 0.7, (Math.random() - 0.5) * 0.5, 0.35 + Math.random() * 0.55], i * 3);
+      }
+      const cg = new THREE.BufferGeometry();
+      cg.setAttribute('position', new THREE.BufferAttribute(cp, 3));
+      cg.setAttribute('aRand', new THREE.BufferAttribute(cr, 4));
+      cg.setAttribute('aVel', new THREE.BufferAttribute(cv, 3));
+      const conf = new THREE.Points(cg, new THREE.ShaderMaterial({
+        vertexShader: vertConf, fragmentShader: fragConf, transparent: true, depthWrite: false, depthTest: true,
+        uniforms: { uHome: this.shared.uHome, uSet: this.shared.uSet, uTime: this.shared.uTime, uBig: this.shared.uBig, uViewH: this.uniforms.uViewH, uBase: U.uBase },
+      }));
+      conf.renderOrder = 4; conf.frustumCulled = false;
+      this.group.add(conf);
+    }
     this.dust = true;
     this.pts = pts;
   }
@@ -694,7 +779,8 @@ export class TitlePeel {
       if (t >= this.T_CLOSE) this.state = 'hidden';
     }
     const F = u.uForm.value;
-    this.shared.uQ.value = F * 1.2;
+    this.shared.uQ.value = F * 1.45;
+    this.shared.uSet.value = (this.state === "forming" || this.state === "open") ? t - 0.85 * this.T_FORM : -1;
     this.patchProg.value = smooth(0.0, 0.1, F);
     // 当て板（板版）は uQ=0 のまま動かさない。粒子版の当て板は、uQ で出番を決める
     if (!this.dust) this.group.children[0].material.uniforms.uQ.value = 0;

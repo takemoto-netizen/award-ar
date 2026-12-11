@@ -170,3 +170,12 @@ async function startAR() {
 }
 
 if (isAR) startAR(); else startDemo();
+
+// 計測用：&fps=1 で、画面の左上に、1秒あたりの描画回数を出す
+if (params.has('fps')) {
+  const el = document.createElement('div');
+  el.style.cssText = 'position:fixed;left:6px;top:6px;z-index:99;background:rgba(0,0,0,.6);color:#0f0;font:14px monospace;padding:2px 6px';
+  document.body.appendChild(el);
+  let n = 0, t0 = performance.now();
+  (function loop() { n++; const t = performance.now(); if (t - t0 >= 1000) { el.textContent = Math.round(n * 1000 / (t - t0)) + ' fps'; n = 0; t0 = t; } requestAnimationFrame(loop); })();
+}

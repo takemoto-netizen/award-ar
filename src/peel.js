@@ -479,7 +479,7 @@ export class TitlePeel {
         lay.push(!halo && z > -depthW * 0.1 ? 0 : 1);
         edg.push(Math.min(1, Math.max(0, 0.25 + 0.75 * Math.random() * Math.random() * 1.6)));   // 点ごとの明るさ（暗い点が多く、ときどき明るい）
       };
-      const N0 = Math.min(100000, solid.length / 2 * 6);
+      const N0 = Math.min(100000, solid.length / 2 * 6) * (parseFloat(new URLSearchParams(location.search).get("n")) || 1);
       for (let k = 0; k < N0 * 2 && pos.length / 3 < N0; k++) {
         const j = Math.floor(Math.random() * solid.length / 2) * 2, px = solid[j], py = solid[j + 1];
         if (Math.random() > 0.45 + 0.55 * nz(px, py)) continue;                       // むら：まばらな所と、詰まった所

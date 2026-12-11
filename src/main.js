@@ -136,9 +136,24 @@ async function startAR() {
   const { renderer, scene, camera } = mindar;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const anchor = mindar.addAnchor(0);
-  anchor.group.add(emerge.group);
+  // 追跡の姿勢に、追加の平滑化をかける（浮かんだ文字は、賞状から離れているので、小さな揺れが大きく見える）
+  const smooth = new THREE.Group(); smooth.matrixAutoUpdate = false; scene.add(smooth);
+  smooth.add(emerge.group);
   glitch.mesh.position.z = 0.001;
-  anchor.group.add(glitch.mesh);
+  smooth.add(glitch.mesh);
+  const sp = new THREE.Vector3(), sq = new THREE.Quaternion(), ss = new THREE.Vector3();
+  const tp = new THREE.Vector3(), tq = new THREE.Quaternion(), ts2 = new THREE.Vector3();
+  let sInit = false, sLast = performance.now();
+  const TAU = parseFloat(params.get("tau") || "0.12");   // 秒。大きいほど滑らか（遅れも増える）
+  function smoothPose() {
+    const now = performance.now(), dt = Math.min(0.1, (now - sLast) / 1000); sLast = now;
+    smooth.visible = anchor.group.visible;
+    if (!anchor.group.visible) { sInit = false; return; }
+    anchor.group.matrix.decompose(tp, tq, ts2);
+    if (!sInit) { sp.copy(tp); sq.copy(tq); ss.copy(ts2); sInit = true; }
+    else { const a = 1 - Math.exp(-dt / TAU); sp.lerp(tp, a); sq.slerp(tq, a); ss.lerp(ts2, a); }
+    smooth.matrix.compose(sp, sq, ss); smooth.matrixWorldNeedsUpdate = true;
+  }
   anchor.onTargetFound = () => { hint.style.opacity = 0; if (emerge.state === 'hidden' && !emerge._started) { emerge._started = true; emerge.form(); } };
   anchor.onTargetLost = () => { hint.style.opacity = 1; };
   try {
@@ -151,7 +166,7 @@ async function startAR() {
   glitch.useVideo(mindar.video, container);
   emerge.setVideo?.(glitch.uniforms.tVideo.value, mindar.video, container, mindar.video);
   hint.textContent = '賞状にカメラをかざしてください';
-  renderer.setAnimationLoop(() => tick(() => renderer.render(scene, camera), renderer, camera));
+  renderer.setAnimationLoop(() => { smoothPose(); tick(() => renderer.render(scene, camera), renderer, camera); });
 }
 
 if (isAR) startAR(); else startDemo();

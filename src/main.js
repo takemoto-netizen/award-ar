@@ -131,7 +131,7 @@ async function startAR() {
     // 追従フィルターは MindAR の標準値（強く滑らかにすると遅れて横滑りして見える）
     filterMinCF: 0.001, filterBeta: 1000,
     // 認識の取りこぼしを減らし、見失ってもすぐには消さない
-    missTolerance: 5, warmupTolerance: 5,
+    missTolerance: 40, warmupTolerance: 5,
   });
   const { renderer, scene, camera } = mindar;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));

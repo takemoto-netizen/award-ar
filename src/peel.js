@@ -595,7 +595,7 @@ export class TitlePeel {
       uniforms: { uC0: this.shared.uC0, uQ: this.shared.uQ, uMask: { value: o.maskD }, uPlate: { value: o.plate }, uPaper: this.paper, uPlateWhite: { value: o.plateWhite } },
     });
     const patch = new THREE.Mesh(geoP, patchMat); patch.renderOrder = 1; patch.frustumCulled = false;
-    this.group.add(patch, pts);
+    this.group.add(pts);   // 印刷の賞名は消さない（当て板は使わない）
     this.dust = true;
     this.pts = pts;
   }
@@ -621,7 +621,7 @@ export class TitlePeel {
       uniforms: { uC0: this.shared.uC0, uQ: this.shared.uQ, uMask: { value: o.maskD }, uPlate: { value: o.plate }, uPaper: this.paper, uPlateWhite: { value: o.plateWhite } },
     });
     const patch = new THREE.Mesh(new THREE.PlaneGeometry(o.w, o.h), patchMat); patch.renderOrder = 1; patch.frustumCulled = false;
-    this.group.add(patch, mesh);
+    this.group.add(mesh);
     this.dust = true;
   }
 

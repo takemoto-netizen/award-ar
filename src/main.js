@@ -81,11 +81,29 @@ function drawCertificate(img) {
   return c;
 }
 
+// スマホの縦長の画面を、PC で再現する（&phone=1）：暗い部屋の中に、賞状が横向きで置かれている映像
+function makeRoom(cert) {
+  const W = 540, H = 960, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, W, H); grd.addColorStop(0, '#2a2d33'); grd.addColorStop(1, '#0f1115');
+  g.fillStyle = grd; g.fillRect(0, 0, W, H);
+  g.strokeStyle = 'rgba(255,255,255,0.05)'; g.lineWidth = 1;
+  for (let x = 0; x < W; x += 30) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); }
+  for (let y = 0; y < H; y += 30) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+  const pw = W * 0.9, ph = pw * ASPECT;
+  g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 30; g.shadowOffsetY = 8;
+  g.drawImage(cert, (W - pw) / 2, (H - ph) / 2, pw, ph);
+  return c;
+}
+
 async function startDemo() {
   const img = await new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.src = IMG; });
-  const cert = drawCertificate(img);
+  const cert0 = drawCertificate(img);
+  const phone = params.has('phone');            // スマホの縦長画面を再現
+  const cert = phone ? makeRoom(cert0) : cert0;
   // 賞状と同じ縦横比の枠を、画面の中央に置く
   const layout = () => {
+    if (phone) { let hh = innerHeight, ww = hh * 9 / 16; if (ww > innerWidth) { ww = innerWidth; hh = ww * 16 / 9; } Object.assign(container.style, { inset: 'auto', left: '50%', top: '50%', width: ww + 'px', height: hh + 'px', transform: 'translate(-50%,-50%)' }); return [ww, hh]; }
     let w = innerWidth, h = w * ASPECT;
     if (h > innerHeight) { h = innerHeight; w = h / ASPECT; }
     Object.assign(container.style, { inset: 'auto', left: '50%', top: '50%', width: w + 'px', height: h + 'px', transform: 'translate(-50%,-50%)' });
@@ -102,7 +120,7 @@ async function startDemo() {
   container.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const fov = 40, camera = new THREE.PerspectiveCamera(fov, w / h, 0.01, 100);
-  const D = (ASPECT / 2) / Math.tan(THREE.MathUtils.degToRad(fov / 2)); // 賞状がちょうど枠いっぱいに見える距離
+  const D = phone ? 1 / (1.8 * Math.tan(THREE.MathUtils.degToRad(fov / 2)) * (9 / 16)) : (ASPECT / 2) / Math.tan(THREE.MathUtils.degToRad(fov / 2)); // 賞状がちょうど枠いっぱいに見える距離（phone：画面の横幅の9割）
   scene.add(emerge.group);
   glitch.mesh.position.z = 0.001;
   scene.add(glitch.mesh);
@@ -111,7 +129,7 @@ async function startDemo() {
   });
   hint.textContent = `デモ表示（カメラなし）｜${award.label}　画面をタップで もう一度、落ちて噴き出す`;
   // 板の演出では、背景（絵）が画面に固定のため、カメラは動かさない（&orbit=1 で動かす）
-  const fixed = params.has('still') || (mode === 'lift' && !params.has('orbit'));
+  const fixed = params.has('still') || phone || (mode === 'lift' && !params.has('orbit'));
   setTimeout(() => emerge.form(), 500);
   renderer.setAnimationLoop(() => tick(() => {
     const ts = performance.now();

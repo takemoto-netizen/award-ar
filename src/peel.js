@@ -210,15 +210,16 @@ const vertDust = /* glsl */ `
     if (uTrophy > 0.5) {
       // 紙の上の文字の位置（カメラから見た座標）から、画面の中央に固定したトロフィーへ
       vec3 sv = (modelViewMatrix * vec4(uC0 + position.xy, 0.0, 1.0)).xyz;
-      float S = uTH * 2.0 * uDist / projectionMatrix[1][1];     // トロフィーの高さ（カメラから見た長さ）
+      float dist = -(modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).z * uDist;   // 賞状までの距離（カメラの切り取り面の内側に置くため、実測する）
+      float S = uTH * 2.0 * dist / projectionMatrix[1][1];     // トロフィーの高さ（カメラから見た長さ）
       float ang = 0.55 * sin(uTime * 0.5);                      // ゆっくり、左右に首を振る
       vec3 t = aT; t.xz = mat2(cos(ang), sin(ang), -sin(ang), cos(ang)) * t.xz;
-      vec3 tv = vec3(t.x * S, t.y * S + 0.04 * S, -uDist + t.z * S);
+      vec3 tv = vec3(t.x * S, t.y * S + 0.04 * S, -dist + t.z * S);
       vec3 v = mix(sv, tv, q);
-      v += swirl * sw;
-      v.z += 0.10 * sw * (0.5 + aRand.w);
+      v += swirl * sw * dist;
+      v.z += 0.10 * sw * (0.5 + aRand.w) * dist;
+      worldScale = dist;   // 粒の大きさは、距離に合わせる（画面上の大きさを、一定に）
       mv = vec4(v, 1.0);
-      worldScale = 1.0;
     }
     gl_Position = projectionMatrix * mv;
     float px = uSize * worldScale * (uViewH * 0.5) * projectionMatrix[1][1] / max(-mv.z, 1e-3);
@@ -335,18 +336,19 @@ const vertConf = /* glsl */ `
     vAng = t * (3.0 + 4.0 * aRand.z) + ph;
     vTw = 0.55 + 0.45 * sin(t * 9.0 + ph);
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-    float sizeK = 0.0065;
+    float sizeK = 0.0065, trDist = 0.0;
     if (uTrophy > 0.5) {
       // 画面に固定：トロフィーの上あたりから噴き上がり、画面の下へ、ひらひら落ちる
-      float S = uTH * 2.0 * uDist / projectionMatrix[1][1];
-      vec3 o = vec3((aRand.z - 0.5) * 0.5 * S, 0.45 * S, -uDist);
+      float dist = -(modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).z * uDist;
+      float S = uTH * 2.0 * dist / projectionMatrix[1][1];
+      vec3 o = vec3((aRand.z - 0.5) * 0.5 * S, 0.45 * S, -dist);
       vec3 vv = vec3(aVel.x * 1.3, aVel.z * 1.2, aVel.y * 0.4) * S;
       vec3 v = o + vv * drag / 1.6 + vec3(0.0, -0.55 * S * t * t * 0.5, 0.0);
-      v.x += 0.02 * sin(t * 4.0 + ph); v.z += 0.02 * cos(t * 3.3 + ph);
-      mv = vec4(v, 1.0); sizeK = 0.005;
+      v.x += 0.02 * S * sin(t * 4.0 + ph); v.z += 0.02 * S * cos(t * 3.3 + ph);
+      mv = vec4(v, 1.0); sizeK = 0.005; trDist = dist;
     }
     gl_Position = projectionMatrix * mv;
-    float worldScale = uTrophy > 0.5 ? 1.0 : length(modelViewMatrix[0].xyz);
+    float worldScale = trDist > 0.0 ? trDist : length(modelViewMatrix[0].xyz);
     gl_PointSize = max(1.0, sizeK * worldScale * (uViewH * 0.5) * projectionMatrix[1][1] / max(-mv.z, 1e-3) * (0.7 + 0.8 * aRand.w));
   }
 `;

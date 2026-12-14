@@ -119,8 +119,11 @@ async function startDemo() {
   emerge.setVideo?.(glitch.uniforms.tVideo.value, null, null, cert);   // 映像の代わりに、背景と同じ画像
   container.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
-  const fov = 40, camera = new THREE.PerspectiveCamera(fov, w / h, 0.01, 100);
-  const D = phone ? 1 / (1.8 * Math.tan(THREE.MathUtils.degToRad(fov / 2)) * (9 / 16)) : (ASPECT / 2) / Math.tan(THREE.MathUtils.degToRad(fov / 2)); // 賞状がちょうど枠いっぱいに見える距離（phone：画面の横幅の9割）
+  const KS = parseFloat(params.get('sim')) || 1;   // 実機（MindAR）と同じく、世界を大きくして、カメラの近い面を 10 にする（検証用）
+  const fov = 40, camera = new THREE.PerspectiveCamera(fov, w / h, KS > 1 ? 10 : 0.01, KS > 1 ? 100000 : 100);
+  const D0 = phone ? 1 / (1.8 * Math.tan(THREE.MathUtils.degToRad(fov / 2)) * (9 / 16)) : (ASPECT / 2) / Math.tan(THREE.MathUtils.degToRad(fov / 2)); // 賞状がちょうど枠いっぱいに見える距離（phone：画面の横幅の9割）
+  const D = D0 * KS;
+  emerge.group.scale.setScalar(KS);
   scene.add(emerge.group);
   glitch.mesh.position.z = 0.001;
   scene.add(glitch.mesh);

@@ -469,8 +469,8 @@ async function addTrophy(samples) {
   let tex = null, tw = 0, th = 0;
   const img = mesh.material.map && mesh.material.map.image;
   if (img) {
-    const c = document.createElement('canvas'); tw = c.width = img.width; th = c.height = img.height;
-    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+    const c = document.createElement('canvas'); tw = c.width = 512; th = c.height = 512;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 512, 512);
     tex = g.getImageData(0, 0, tw, th).data;
   }
   const mc = mesh.material.color || { r: 1, g: 0.8, b: 0.3 };
@@ -501,6 +501,9 @@ async function addTrophy(samples) {
     aC[i * 3] = R; aC[i * 3 + 1] = G; aC[i * 3 + 2] = B;
   }
   samples.aT = aT; samples.aC = aC; samples.trophy = true;
+  // 使い終わったものは、すぐ手放す（大きなテクスチャが、メモリに残らないように）
+  if (mesh.material.map) { mesh.material.map.dispose(); mesh.material.map.image = null; mesh.material.map = null; }
+  geo.dispose(); mesh.geometry.dispose(); tex = null;
 }
 
 export class TitlePeel {

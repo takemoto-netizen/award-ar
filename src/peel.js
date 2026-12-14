@@ -153,6 +153,13 @@ const vertDust = /* glsl */ `
   uniform float uGlow;
   uniform float uBig;      // 浮かんだ文字の拡大率
   uniform float uSet;      // 文字が着いてからの秒数（まだなら -1）
+  uniform float uTrophy;   // 1：行き先はトロフィー（画面に固定）
+  uniform float uDist;     // トロフィーを置く、カメラからの距離
+  uniform float uTH;       // トロフィーの高さ（画面の高さに対する割合）
+  uniform float uTSize;    // トロフィーになったときの、粒の大きさの倍率
+  attribute vec3 aT;       // トロフィー表面の点（高さ 1、中心が原点）
+  attribute vec3 aC;       // その点の色
+  varying vec3 vC;
   varying float vEdge;
   varying float vFade;
   varying vec2 vScr;
@@ -197,8 +204,22 @@ const vertDust = /* glsl */ `
 
     vSpark = uGlow > 0.5 ? step(0.985, aRand.w) : sw;
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-    gl_Position = projectionMatrix * mv;
     float worldScale = length(modelViewMatrix[0].xyz);
+    vC = aC;
+    if (uTrophy > 0.5) {
+      // 紙の上の文字の位置（カメラから見た座標）から、画面の中央に固定したトロフィーへ
+      vec3 sv = (modelViewMatrix * vec4(uC0 + position.xy, 0.0, 1.0)).xyz;
+      float S = uTH * 2.0 * uDist / projectionMatrix[1][1];     // トロフィーの高さ（カメラから見た長さ）
+      float ang = 0.55 * sin(uTime * 0.5);                      // ゆっくり、左右に首を振る
+      vec3 t = aT; t.xz = mat2(cos(ang), sin(ang), -sin(ang), cos(ang)) * t.xz;
+      vec3 tv = vec3(t.x * S, t.y * S + 0.04 * S, -uDist + t.z * S);
+      vec3 v = mix(sv, tv, q);
+      v += swirl * sw;
+      v.z += 0.10 * sw * (0.5 + aRand.w);
+      mv = vec4(v, 1.0);
+      worldScale = 1.0;
+    }
+    gl_Position = projectionMatrix * mv;
     float px = uSize * worldScale * (uViewH * 0.5) * projectionMatrix[1][1] / max(-mv.z, 1e-3);
     float settle = ss((q - 0.85) / 0.15) * ss(uQ - 0.9);
     vSettle = settle;
@@ -210,10 +231,13 @@ const vertDust = /* glsl */ `
     float pulse = settle * step(0.0, uSet) * exp(-max(uSet, 0.0) * 1.7);
     // きらめき：斜めの光が、文字の上を流れる（数秒おきに繰り返す）
     float tt = mod(max(uSet - 0.5, 0.0), 6.5);
-    float gx = (-0.5 + tt * 0.85) * uBig * 0.72;
-    float glint = exp(-pow(((position.x + 0.5 * position.y) * uBig - gx) / (0.045 * uBig), 2.0)) * settle * step(0.5, uSet);
+    bool tr = uTrophy > 0.5;
+    float gp = tr ? (aT.y * 0.9 + aT.x * 0.6) : (position.x + 0.5 * position.y) * uBig;
+    float gw = tr ? 0.07 : 0.045 * uBig;
+    float gx = tr ? (-0.6 + tt * 0.8) : (-0.5 + tt * 0.85) * uBig * 0.72;
+    float glint = exp(-pow((gp - gx) / gw, 2.0)) * settle * step(0.5, uSet);
     vHot = clamp(scan * 0.9 + pulse * 0.8 + glint, 0.0, 1.0);
-    float bigS = 1.0 + (pow(uBig, 0.75) - 1.0) * ss(q);
+    float bigS = tr ? 1.0 + (uTSize - 1.0) * ss(q) : 1.0 + (pow(uBig, 0.75) - 1.0) * ss(q);
     gl_PointSize = max(px * bigS * (1.0 + 0.9 * vHot) * mix(mix(0.7 + 0.5 * aRand.x, 2.4, settle), (0.5 + 1.0 * aRand.x * aRand.x) * (1.0 + 2.0 * step(0.975, aRand.w)), uGlow), 1.0);
   }
 `;
@@ -231,6 +255,8 @@ const fragDust = /* glsl */ `
   varying float vEdge;
   varying float vFade;
   varying float vHot;
+  varying vec3 vC;
+  uniform float uTrophy;
   ${toVideo}
   void main() {
     vec2 dd = gl_PointCoord - 0.5;
@@ -240,12 +266,13 @@ const fragDust = /* glsl */ `
       float a = smoothstep(1.0, 0.25, r);
       if (a < 0.01) discard;
       vec3 vid = texture2D(tVideo, toVideo(vScr)).rgb;
-      vec3 col = uBase * mix(0.62, 1.15, vEdge);
+      vec3 baseC = uTrophy > 0.5 ? mix(vC * 0.8, uBase * 1.1, 0.5) : uBase;   // 透明なガラスは白い紙の上で見えないので、賞の色を混ぜる
+      vec3 col = baseC * mix(uTrophy > 0.5 ? 0.85 : 0.62, 1.15, vEdge);
       col = mix(col, vec3(1.0), 0.55 * smoothstep(0.5, 0.0, r) * step(0.5, vSpark));
       float k = vLayer < 0.5 ? vFade : vFade * vFade;
       vec3 c = mix(vid, col, k);
       // 光る瞬間：賞の色を明るく、点の芯は白く（白い紙の上でも見えるように、色を残す）
-      vec3 hot = mix(min(uBase * 1.35, vec3(1.0)), vec3(1.0, 0.97, 0.88), 0.35 + 0.65 * smoothstep(0.55, 0.0, r));
+      vec3 hot = mix(min(baseC * 1.35, vec3(1.0)),vec3(1.0, 0.97, 0.88), 0.35 + 0.65 * smoothstep(0.55, 0.0, r));
       c = mix(c, hot, vHot);
       float al = a * (vLayer < 0.5 ? 1.0 : smoothstep(0.1, 0.6, vFade)) * mix(0.5, 1.0, vEdge);
       gl_FragColor = vec4(c, min(1.0, al * (1.0 + 1.2 * vHot)));
@@ -272,6 +299,9 @@ const vertConf = /* glsl */ `
   uniform float uBig;
   uniform float uViewH;
   uniform vec3 uBase;
+  uniform float uTrophy;
+  uniform float uDist;
+  uniform float uTH;
   attribute vec4 aRand;
   attribute vec3 aVel;
   varying vec3 vCol;
@@ -295,9 +325,19 @@ const vertConf = /* glsl */ `
     vAng = t * (3.0 + 4.0 * aRand.z) + ph;
     vTw = 0.55 + 0.45 * sin(t * 9.0 + ph);
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+    float sizeK = 0.0065;
+    if (uTrophy > 0.5) {
+      // 画面に固定：トロフィーの上あたりから噴き上がり、画面の下へ、ひらひら落ちる
+      float S = uTH * 2.0 * uDist / projectionMatrix[1][1];
+      vec3 o = vec3((aRand.z - 0.5) * 0.5 * S, 0.45 * S, -uDist);
+      vec3 vv = vec3(aVel.x * 1.3, aVel.z * 1.2, aVel.y * 0.4) * S;
+      vec3 v = o + vv * drag / 1.6 + vec3(0.0, -0.55 * S * t * t * 0.5, 0.0);
+      v.x += 0.02 * sin(t * 4.0 + ph); v.z += 0.02 * cos(t * 3.3 + ph);
+      mv = vec4(v, 1.0); sizeK = 0.005;
+    }
     gl_Position = projectionMatrix * mv;
-    float worldScale = length(modelViewMatrix[0].xyz);
-    gl_PointSize = max(1.0, 0.0065 * worldScale * (uViewH * 0.5) * projectionMatrix[1][1] / max(-mv.z, 1e-3) * (0.7 + 0.8 * aRand.w));
+    float worldScale = uTrophy > 0.5 ? 1.0 : length(modelViewMatrix[0].xyz);
+    gl_PointSize = max(1.0, sizeK * worldScale * (uViewH * 0.5) * projectionMatrix[1][1] / max(-mv.z, 1e-3) * (0.7 + 0.8 * aRand.w));
   }
 `;
 const fragConf = /* glsl */ `
@@ -413,6 +453,55 @@ function loadImage(url) {
   return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; });
 }
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// トロフィー（共通の3Dモデル）：表面に点を撒き、文字の粒ひとつひとつの「行き先」にする
+async function addTrophy(samples) {
+  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+  const gltf = await new GLTFLoader().loadAsync('./targets/trophy.glb');
+  let mesh = null; gltf.scene.traverse((o) => { if (o.isMesh && !mesh) mesh = o; });
+  if (!mesh) throw new Error('trophy: mesh not found');
+  mesh.updateWorldMatrix(true, false);
+  const geo = mesh.geometry.clone(); geo.applyMatrix4(mesh.matrixWorld);
+  const P = geo.attributes.position, UV = geo.attributes.uv, IX = geo.index;
+  const triN = IX ? IX.count / 3 : P.count / 3;
+  const vi = (t, k) => IX ? IX.getX(t * 3 + k) : t * 3 + k;
+  // 色：テクスチャ（無ければ材質の色）
+  let tex = null, tw = 0, th = 0;
+  const img = mesh.material.map && mesh.material.map.image;
+  if (img) {
+    const c = document.createElement('canvas'); tw = c.width = img.width; th = c.height = img.height;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+    tex = g.getImageData(0, 0, tw, th).data;
+  }
+  const mc = mesh.material.color || { r: 1, g: 0.8, b: 0.3 };
+  // 高さ 1、x・z は中心を 0 に、y は中央を 0 に
+  const box = new THREE.Box3().setFromBufferAttribute(P);
+  const hgt = box.max.y - box.min.y || 1, cx = (box.max.x + box.min.x) / 2, cz = (box.max.z + box.min.z) / 2, cy = (box.max.y + box.min.y) / 2;
+  const cum = new Float32Array(triN); let tot = 0;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c3 = new THREE.Vector3();
+  for (let t = 0; t < triN; t++) {
+    a.fromBufferAttribute(P, vi(t, 0)); b.fromBufferAttribute(P, vi(t, 1)); c3.fromBufferAttribute(P, vi(t, 2));
+    tot += b.clone().sub(a).cross(c3.clone().sub(a)).length() / 2; cum[t] = tot;
+  }
+  const n = samples.n, aT = new Float32Array(n * 3), aC = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const r = Math.random() * tot; let lo = 0, hi = triN - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < r) lo = m + 1; else hi = m; }
+    let u = Math.random(), v = Math.random(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+    const w = 1 - u - v, i0 = vi(lo, 0), i1 = vi(lo, 1), i2 = vi(lo, 2);
+    aT[i * 3] = ((P.getX(i0) * w + P.getX(i1) * u + P.getX(i2) * v) - cx) / hgt;
+    aT[i * 3 + 1] = ((P.getY(i0) * w + P.getY(i1) * u + P.getY(i2) * v) - cy) / hgt;
+    aT[i * 3 + 2] = ((P.getZ(i0) * w + P.getZ(i1) * u + P.getZ(i2) * v) - cz) / hgt;
+    let R = mc.r, G = mc.g, B = mc.b;
+    if (tex && UV) {
+      const tu = UV.getX(i0) * w + UV.getX(i1) * u + UV.getX(i2) * v, tv = UV.getY(i0) * w + UV.getY(i1) * u + UV.getY(i2) * v;
+      const px = Math.min(tw - 1, Math.max(0, Math.floor((tu - Math.floor(tu)) * tw))), py = Math.min(th - 1, Math.max(0, Math.floor((tv - Math.floor(tv)) * th)));
+      const o = (py * tw + px) * 4; R = tex[o] / 255; G = tex[o + 1] / 255; B = tex[o + 2] / 255;
+    }
+    aC[i * 3] = R; aC[i * 3 + 1] = G; aC[i * 3 + 2] = B;
+  }
+  samples.aT = aT; samples.aC = aC; samples.trophy = true;
+}
 
 export class TitlePeel {
   // markerUrl: 紙面の絵（マーカー画像）。award / awardKey: 賞。targets/title_<awardKey>.png があれば、その形を使う
@@ -562,6 +651,9 @@ export class TitlePeel {
       }
       samples = { n: lay.length, pos: new Float32Array(pos), uv: new Float32Array(uvA), rand: new Float32Array(rnd), layer: new Float32Array(lay), edge: new Float32Array(edg), glow: true, size: 1.5 / W };
     }
+    if (samples && samples.glow && new URLSearchParams(location.search).get("trophy") !== "0") {
+      try { await addTrophy(samples); } catch (e) { console.warn("trophy", e); }
+    }
     // 箱組：文字の形を、小さな角丸の立方体で埋める（柄と同じ色・同じ質感）
     let cubes = null;
     const prm = new URLSearchParams(location.search);
@@ -647,10 +739,12 @@ export class TitlePeel {
     geo.setAttribute('aRand', new THREE.BufferAttribute(s.rand, 4));
     geo.setAttribute('aLayer', new THREE.BufferAttribute(s.layer, 1));
     geo.setAttribute('aEdge', new THREE.BufferAttribute(s.edge || new Float32Array(N), 1));
+    geo.setAttribute('aT', new THREE.BufferAttribute(s.aT || new Float32Array(N * 3), 3));
+    geo.setAttribute('aC', new THREE.BufferAttribute(s.aC || new Float32Array(N * 3), 3));
     geo.setAttribute('aN', new THREE.BufferAttribute(s.normal || (() => { const a = new Float32Array(N * 3); for (let i = 0; i < N; i++) a[i * 3 + 2] = 1; return a; })(), 3));
     this.count = N;
     this.uniforms.uSize = { value: s.size };
-    const U = { ...this.shared, uSize: this.uniforms.uSize, uViewH: this.uniforms.uViewH, tVideo: this.shared.tVideo, uRect: this.shared.uRect, uSide: { value: o.side }, uSpacing: this.shared.uSpacing, uBase: { value: o.base || new THREE.Vector3(0.94, 0.51, 0.19) }, uSurf: { value: s.normal ? 1 : 0 }, uGlow: { value: s.glow ? 1 : 0 } };
+    const U = { ...this.shared, uSize: this.uniforms.uSize, uViewH: this.uniforms.uViewH, tVideo: this.shared.tVideo, uRect: this.shared.uRect, uSide: { value: o.side }, uSpacing: this.shared.uSpacing, uBase: { value: o.base || new THREE.Vector3(0.94, 0.51, 0.19) }, uSurf: { value: s.normal ? 1 : 0 }, uGlow: { value: s.glow ? 1 : 0 }, uTrophy: { value: s.trophy ? 1 : 0 }, uDist: { value: 1.0 }, uTH: { value: parseFloat(new URLSearchParams(location.search).get('th')) || 0.55 }, uTSize: { value: parseFloat(new URLSearchParams(location.search).get('ts')) || 2.0 } };
     const pts = new THREE.Points(geo, new THREE.ShaderMaterial({
       vertexShader: vertDust, fragmentShader: fragDust, uniforms: U, transparent: true, depthWrite: !s.glow, depthTest: true,
     }));
@@ -676,7 +770,7 @@ export class TitlePeel {
       cg.setAttribute('aVel', new THREE.BufferAttribute(cv, 3));
       const conf = new THREE.Points(cg, new THREE.ShaderMaterial({
         vertexShader: vertConf, fragmentShader: fragConf, transparent: true, depthWrite: false, depthTest: true,
-        uniforms: { uHome: this.shared.uHome, uSet: this.shared.uSet, uTime: this.shared.uTime, uBig: this.shared.uBig, uViewH: this.uniforms.uViewH, uBase: U.uBase },
+        uniforms: { uTrophy: U.uTrophy, uDist: U.uDist, uTH: U.uTH, uHome: this.shared.uHome, uSet: this.shared.uSet, uTime: this.shared.uTime, uBig: this.shared.uBig, uViewH: this.uniforms.uViewH, uBase: U.uBase },
       }));
       conf.renderOrder = 4; conf.frustumCulled = false;
       this.group.add(conf);

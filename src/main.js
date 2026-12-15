@@ -179,8 +179,10 @@ async function startAR() {
   const tp = new THREE.Vector3(), tq = new THREE.Quaternion(), ts2 = new THREE.Vector3();
   let sInit = false, sLast = performance.now(), lostAt = 0;
   let vP = 0, vR = 0;   // 姿勢の速さ（賞状の横幅／秒、ラジアン／秒）：ならしたもの
-  const TAU = parseFloat(params.get("tau") || "0.22");   // 秒。止まっているときの滑らかさ（大きいほど滑らか）
-  const BETA = parseFloat(params.get("beta") || "7");   // 動かしたときに、どれだけ素早く追うか（大きいほど遅れが少ない）
+  const LEAD = parseFloat(params.get("lead") || "0.05");   // 秒。映像より、姿勢の計算が遅れる分を見越して、動きの先を少し読む（0 で無し）
+  const pvel = new THREE.Vector3(), pPrev = new THREE.Vector3(), qPrev = new THREE.Quaternion(), qVel = new THREE.Quaternion(), qI = new THREE.Quaternion(), dq = new THREE.Quaternion(), pp = new THREE.Vector3(), pq = new THREE.Quaternion();
+  const TAU = parseFloat(params.get("tau") || "0.18");   // 秒。止まっているときの滑らかさ（大きいほど滑らか）
+  const BETA = parseFloat(params.get("beta") || "12");   // 動かしたときに、どれだけ素早く追うか（大きいほど遅れが少ない）
   const fcMin = 1 / (2 * Math.PI * TAU);
   const alphaOf = (dt, speed) => { const fc = fcMin + BETA * speed; const tc = 1 / (2 * Math.PI * fc); return 1 / (1 + tc / dt); };
   function smoothPose() {
@@ -189,7 +191,7 @@ async function startAR() {
     if (!anchor.group.visible) { if (!lostAt) lostAt = now; if (now - lostAt > 800) sInit = false; return; }
     lostAt = 0;
     anchor.group.matrix.decompose(tp, tq, ts2);
-    if (!sInit) { sp.copy(tp); sq.copy(tq); ss.copy(ts2); sInit = true; vP = vR = 0; }
+    if (!sInit) { sp.copy(tp); sq.copy(tq); ss.copy(ts2); sInit = true; vP = vR = 0; pvel.set(0, 0, 0); qVel.identity(); pPrev.copy(sp); qPrev.copy(sq); }
     else {
       const w = Math.max(ss.x, 1e-6);
       const rawP = tp.distanceTo(sp) / w / dt, rawR = tq.angleTo(sq) / dt;
@@ -198,7 +200,14 @@ async function startAR() {
       const aP = alphaOf(dt, vP), aR = alphaOf(dt, vR * 0.6);
       sp.lerp(tp, aP); sq.slerp(tq, aR); ss.lerp(ts2, aP);
     }
-    smooth.matrix.compose(sp, sq, ss); smooth.matrixWorldNeedsUpdate = true;
+    // 先読み：ならした姿勢の速度から、少し先の姿勢を出す。動いているときだけ（止まっているときは、ノイズを拾わないように 0）
+    const w2 = Math.max(ss.x, 1e-6);
+    pvel.lerp(sp.clone().sub(pPrev).divideScalar(dt), 0.3); dq.copy(qPrev).invert().multiply(sq); qVel.slerp(dq, 0.3);
+    pPrev.copy(sp); qPrev.copy(sq);
+    const gate = Math.min(1, Math.max(0, (vP - 0.08) / 0.25)) * LEAD;
+    pp.copy(sp).addScaledVector(pvel, gate);
+    pq.copy(sq).multiply(qI.identity().slerp(qVel, Math.min(3, gate / dt)));
+    smooth.matrix.compose(pp, pq, ss); smooth.matrixWorldNeedsUpdate = true;
   }
   anchor.onTargetFound = () => { hint.style.opacity = 0; if (emerge.state === 'hidden' && !emerge._started) { emerge._started = true; emerge.form(); } };
   anchor.onTargetLost = () => { hint.style.opacity = 1; };

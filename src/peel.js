@@ -402,16 +402,22 @@ const vertConf = /* glsl */ `
   varying float vTw;
   void main() {
     float delay = aRand.x * 0.45;
-    float life = 3.4 + aRand.y * 1.6;
+    float life = (uStand > 0.5 && uTrophy > 0.5) ? 2.8 + 1.4 * aRand.y : 3.4 + aRand.y * 1.6;
     float t = uSet - 0.15 - delay;
     if (uSet < 0.0 || t < 0.0 || t > life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vA = 0.0; vCol = vec3(0.0); vAng = 0.0; vTw = 0.0; return; }
     vec3 p0 = uHome + vec3((aRand.z - 0.5) * 0.72 * uBig, (aRand.w - 0.5) * 0.08 * uBig, 0.0);
-    if (uStand > 0.5 && uTrophy > 0.5) { float Hs = uTH * 0.8; p0 = vec3((aRand.z - 0.5) * 0.30 * Hs, (aRand.w - 0.5) * 0.30 * Hs, 0.92 * Hs); }
     float drag = 1.0 - exp(-t * 1.6);
     vec3 pos = p0 + aVel * drag / 1.6 + vec3(0.0, 0.0, -0.10 * t * t);
     float ph = aRand.y * 40.0;
     pos.x += 0.02 * sin(t * 4.0 + ph); pos.y += 0.02 * cos(t * 3.3 + ph);
     pos.z = max(pos.z, 0.003);
+    if (uStand > 0.5 && uTrophy > 0.5) {   // トロフィーの足元から、扇状に噴き上がり、ひらひら舞いながら落ちて消える（賞状の法線がトロフィーの上）
+      float Hs = uTH * 0.8, an = aRand.z * 6.2832; vec2 dir = vec2(cos(an), sin(an));
+      vec3 vel = vec3(dir * (0.35 + 0.55 * aRand.x) * Hs, aVel.z * 2.0 * Hs);
+      pos = vec3(dir * 0.20 * Hs * sqrt(aRand.w), 0.02 * Hs) + vel * drag / 1.6 + vec3(0.0, 0.0, -0.10 * Hs * t * t);
+      pos.xy += 0.03 * Hs * vec2(sin(t * 4.0 + ph), cos(t * 3.3 + ph)) * drag;
+      pos.z = max(pos.z, 0.003);
+    }
     vA = smoothstep(life, life - 0.9, t) * smoothstep(0.0, 0.12, t);
     float pick = fract(aRand.x * 7.0 + aRand.w * 3.0);
     vCol = pick < 0.4 ? uBase * 1.25 : (pick < 0.7 ? vec3(1.0, 0.82, 0.30) : (pick < 0.9 ? vec3(1.0, 0.96, 0.88) : uBase * 0.8 + 0.2));
@@ -431,7 +437,7 @@ const vertConf = /* glsl */ `
     }
     gl_Position = projectionMatrix * mv;
     float worldScale = trDist > 0.0 ? trDist : length(modelViewMatrix[0].xyz);
-    gl_PointSize = max(1.0, sizeK * worldScale * (uViewH * 0.5) * projectionMatrix[1][1] / max(-mv.z, 1e-3) * (0.7 + 0.8 * aRand.w));
+    gl_PointSize = max(2.5, sizeK * worldScale * (uViewH * 0.5) * projectionMatrix[1][1] / max(-mv.z, 1e-3) * (0.7 + 0.8 * aRand.w));
   }
 `;
 const fragConf = /* glsl */ `
@@ -863,7 +869,7 @@ export class TitlePeel {
     geo.setAttribute('aN', new THREE.BufferAttribute(s.normal || (() => { const a = new Float32Array(N * 3); for (let i = 0; i < N; i++) a[i * 3 + 2] = 1; return a; })(), 3));
     this.count = N;
     this.uniforms.uSize = { value: s.size };
-    const U = { ...this.shared, uSize: this.uniforms.uSize, uViewH: this.uniforms.uViewH, tVideo: this.shared.tVideo, uRect: this.shared.uRect, uSide: { value: o.side }, uSpacing: this.shared.uSpacing, uBase: { value: o.base || new THREE.Vector3(0.94, 0.51, 0.19) }, uSurf: { value: s.normal ? 1 : 0 }, uGlow: { value: s.glow ? 1 : 0 }, uTrophy: { value: s.trophy ? 1 : 0 }, uDist: { value: 1.0 }, uTH: { value: parseFloat(new URLSearchParams(location.search).get('th')) || 0.55 }, uTSize: { value: parseFloat(new URLSearchParams(location.search).get('ts')) || (new URLSearchParams(location.search).get('real') === '1' ? 1.5 : 2.0) }, uHalo: { value: 0 }, uRev: { value: -1 }, uReal: { value: new URLSearchParams(location.search).get('real') === '1' ? 1 : 0 }, uKeep: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('keep')); return isNaN(g) ? 0.5 : g; })() }, uLum: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('lum')); return isNaN(g) ? 0.6 : g; })() }, uRoll: { value: new URLSearchParams(location.search).get('roll') === '0' ? 0 : 1 }, uStand: { value: new URLSearchParams(location.search).get('stand') === '0' ? 0 : 1 }, uGrain: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('grain')); return isNaN(g) ? 1.0 : g; })() }, uGlowK: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('glow')); return isNaN(g) ? 1.0 : g; })() } };
+    const U = { ...this.shared, uSize: this.uniforms.uSize, uViewH: this.uniforms.uViewH, tVideo: this.shared.tVideo, uRect: this.shared.uRect, uSide: { value: o.side }, uSpacing: this.shared.uSpacing, uBase: { value: o.base || new THREE.Vector3(0.94, 0.51, 0.19) }, uSurf: { value: s.normal ? 1 : 0 }, uGlow: { value: s.glow ? 1 : 0 }, uTrophy: { value: s.trophy ? 1 : 0 }, uDist: { value: 1.0 }, uTH: { value: parseFloat(new URLSearchParams(location.search).get("th")) || (new URLSearchParams(location.search).get("stand") === "0" ? 0.55 : 1.65) }, uTSize: { value: parseFloat(new URLSearchParams(location.search).get('ts')) || (new URLSearchParams(location.search).get('real') === '1' ? 1.5 : 2.0) }, uHalo: { value: 0 }, uRev: { value: -1 }, uReal: { value: new URLSearchParams(location.search).get('real') === '1' ? 1 : 0 }, uKeep: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('keep')); return isNaN(g) ? 0.5 : g; })() }, uLum: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('lum')); return isNaN(g) ? 0.6 : g; })() }, uRoll: { value: new URLSearchParams(location.search).get('roll') === '0' ? 0 : 1 }, uStand: { value: new URLSearchParams(location.search).get('stand') === '0' ? 0 : 1 }, uGrain: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('grain')); return isNaN(g) ? 1.0 : g; })() }, uGlowK: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('glow')); return isNaN(g) ? 1.0 : g; })() } };
     const pts = new THREE.Points(geo, new THREE.ShaderMaterial({
       vertexShader: vertDust, fragmentShader: fragDust, uniforms: U, transparent: true, depthWrite: !s.glow, depthTest: true,
       ...(U.uReal.value ? { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, depthWrite: false } : {}),
@@ -943,9 +949,10 @@ export class TitlePeel {
       cg.setAttribute('position', new THREE.BufferAttribute(cp, 3));
       cg.setAttribute('aRand', new THREE.BufferAttribute(cr, 4));
       cg.setAttribute('aVel', new THREE.BufferAttribute(cv, 3));
+      this.confT = { value: -1 };
       const conf = new THREE.Points(cg, new THREE.ShaderMaterial({
-        vertexShader: vertConf, fragmentShader: fragConf, transparent: true, depthWrite: false, depthTest: true,
-        uniforms: { uTrophy: U.uTrophy, uStand: U.uStand, uDist: U.uDist, uTH: U.uTH, uHome: this.shared.uHome, uSet: this.shared.uSet, uTime: this.shared.uTime, uBig: this.shared.uBig, uViewH: this.uniforms.uViewH, uBase: U.uBase },
+        vertexShader: vertConf, fragmentShader: fragConf, transparent: true, depthWrite: false, depthTest: false,
+        uniforms: { uTrophy: U.uTrophy, uStand: U.uStand, uDist: U.uDist, uTH: U.uTH, uHome: this.shared.uHome, uSet: this.confT, uTime: this.shared.uTime, uBig: this.shared.uBig, uViewH: this.uniforms.uViewH, uBase: U.uBase },
       }));
       conf.renderOrder = 4; conf.frustumCulled = false;
       this.group.add(conf);
@@ -954,7 +961,7 @@ export class TitlePeel {
     this.pts = pts;
     this._U = U;
     // タップで切り替わる「リアル質感」のトロフィー（実物のモデル）。粒と同じ位置・向き・大きさで、同じ場所に重ねておく
-    this.realK = 0; this.realV = 0; this.real = null;
+    this.realK = 0; this.realV = 0; this.real = null; this.burstOn = false; this.burstT0 = 0;
     if (s.trophyReal && U.uStand.value) {
       const H = U.uTH.value * 0.8;
       const rr = new THREE.Group(); rr.rotation.x = Math.PI / 2; rr.scale.setScalar(H); rr.position.set(0, 0, 0.5 * H + 0.004);
@@ -1061,7 +1068,7 @@ export class TitlePeel {
     const t = this.uniforms.uTime.value;
     if (this.state === 'hidden') this.form();
     else if (this.state === 'open') {
-      if (this.real && this.realK === 0) this.realK = 1;   // 1回目：粒 → リアル質感のトロフィー
+      if (this.real && this.realK === 0) { this.realK = 1; this.burstOn = true; this.burstT0 = this.uniforms.uTime.value; }   // 1回目：粒 → リアル質感のトロフィー（同時に、足元から紙吹雪）
       else { this.realK = 0; this.state = 'closing'; this.t0 = t; }   // 次：紙に戻る
     }
   }
@@ -1093,6 +1100,8 @@ export class TitlePeel {
       if (t >= this.T_CLOSE) this.state = 'hidden';
     }
     const F = u.uForm.value;
+    if (this.confT) this.confT.value = this.real ? (this.burstOn && this.state === "open" ? u.uTime.value - this.burstT0 : -1) : this.shared.uSet.value;
+    if (this.burstOn && u.uTime.value - this.burstT0 > 8) this.burstOn = false;
     if (this.real) {
       const step = dt / 1.8;
       this.realV += Math.max(-step, Math.min(step, this.realK - this.realV));

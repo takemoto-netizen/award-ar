@@ -158,6 +158,9 @@ const vertDust = /* glsl */ `
   uniform float uTH;       // トロフィーの高さ（画面の高さに対する割合）
   uniform float uTSize;    // トロフィーになったときの、粒の大きさの倍率
   uniform float uHalo;     // 1：光のにじみの層（大きく・薄く・加算）
+  uniform float uReal;     // 1：質感重視（real=1）。小さい粒の揺らぎ防止と、発光の加算合成
+  varying float vEn;       // 粒を最小サイズに丸めた分の、明るさの補正
+  varying float vCoc;      // ピント面からの距離によるボケ（0〜1）
   attribute vec3 aT;       // トロフィー表面の点（高さ 1、中心が原点）
   attribute vec3 aC;       // その点の色
   varying vec3 vC;
@@ -207,6 +210,7 @@ const vertDust = /* glsl */ `
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     float worldScale = length(modelViewMatrix[0].xyz);
     vC = aC;
+    float zc = 0.0;   // トロフィーの奥行き（ピント面からのずれ）
     if (uTrophy > 0.5) {
       // 紙の上の文字の位置（カメラから見た座標）から、画面の中央に固定したトロフィーへ
       vec3 sv = (modelViewMatrix * vec4(uC0 + position.xy, 0.0, 1.0)).xyz;
@@ -214,6 +218,7 @@ const vertDust = /* glsl */ `
       float S = uTH * 2.0 * dist / projectionMatrix[1][1];     // トロフィーの高さ（カメラから見た長さ）
       float ang = 0.55 * sin(uTime * 0.5);                      // ゆっくり、左右に首を振る
       vec3 t = aT; t.xz = mat2(cos(ang), sin(ang), -sin(ang), cos(ang)) * t.xz;
+      zc = t.z;
       vec3 tv = vec3(t.x * S, t.y * S + 0.04 * S, -dist + t.z * S);
       vec3 v = mix(sv, tv, q);
       v += swirl * sw * dist;
@@ -241,7 +246,14 @@ const vertDust = /* glsl */ `
     float twk = tr ? settle * step(0.82, aRand.w) * pow(0.5 + 0.5 * sin(uTime * 2.6 + aRand.y * 60.0), 4.0) : 0.0;   // 一部の粒が、順にまたたく
     vHot = clamp(scan * 0.9 + pulse * 0.8 + glint + 0.8 * twk, 0.0, 1.0);
     float bigS = tr ? 1.0 + (uTSize - 1.0) * ss(q) : 1.0 + (pow(uBig, 0.75) - 1.0) * ss(q);
-    gl_PointSize = max((uHalo > 0.5 ? 2.8 : 1.0) * px * bigS * (1.0 + 0.9 * vHot) * mix(mix(0.7 + 0.5 * aRand.x, 2.4, settle), (0.5 + 1.0 * aRand.x * aRand.x) * (1.0 + 2.0 * step(0.975, aRand.w)), uGlow), 1.0);
+    float psz = (uHalo > 0.5 ? 2.8 : 1.0) * px * bigS * (1.0 + 0.9 * vHot) * mix(mix(0.7 + 0.5 * aRand.x, 2.4, settle), (0.5 + 1.0 * aRand.x * aRand.x) * (1.0 + 2.0 * step(0.975, aRand.w)), uGlow);
+    // real=1：1px 前後の粒は画素に乗ったり外れたりして、ちらつく。最小 2.5px で描き、小さくした分は明るさを落として、エネルギーを保つ
+    float pmin = uReal > 0.5 ? 2.5 : 1.0;
+    // 奥行きのボケ：ピント面（トロフィーの中心）から離れた粒ほど、大きく柔らかく、そのぶん薄くなる
+    vCoc = uReal > 0.5 ? min(abs(zc) * 2.0, 1.0) * ss(q) : 0.0;
+    float psz2 = psz * (1.0 + 0.5 * vCoc);
+    gl_PointSize = max(psz2, pmin);
+    vEn = uReal > 0.5 ? min(1.0, (psz * psz) / (gl_PointSize * gl_PointSize)) : 1.0;
   }
 `;
 const fragDust = /* glsl */ `
@@ -262,6 +274,11 @@ const fragDust = /* glsl */ `
   uniform float uTrophy;
   uniform float uHalo;
   uniform float uGlowK;
+  uniform float uReal;
+  uniform float uGrain;
+  uniform float uTime;
+  varying float vEn;
+  varying float vCoc;
   ${toVideo}
   void main() {
     vec2 dd = gl_PointCoord - 0.5;
@@ -275,6 +292,29 @@ const fragDust = /* glsl */ `
       if (uHalo > 0.5) {   // 光のにじみ：大きく、薄く、加算で重なる
         float hk = vLayer < 0.5 ? vFade : vFade * vFade;
         gl_FragColor = vec4(min(baseC * 1.1, vec3(1.0)), exp(-r * r * 3.2) * 0.028 * uGlowK * hk * (1.0 + 2.0 * vHot));
+        return;
+      }
+      if (uReal > 0.5) {
+        // 質感重視：ガウス状の柔らかい粒。本体（半透明）と発光（加算）を、事前乗算アルファの1回で合成する。
+        // カメラ映像を読み直さないので、粒が重なっても光が足し算になり、白い紙の上でも色が潰れない
+        float fall = smoothstep(1.0, 0.7, r);
+        float g = exp(-r * r * 3.0 / (1.0 + 1.5 * vCoc)) * fall;     // ボケた粒ほど、裾が広い
+        float core = exp(-r * r * 12.0 / (1.0 + 2.0 * vCoc)) * (1.0 - 0.6 * vCoc);
+        float k = (vLayer < 0.5 ? vFade : vFade * vFade) * vEn;
+        // グレイン：カメラ映像のざらつきに合わせた、画素ごとの明暗のゆらぎ（毎フレーム変わる）
+        vec2 gp = gl_FragCoord.xy + vec2(floor(uTime * 24.0) * 37.0, floor(uTime * 24.0) * 17.0);
+        float gn = fract(sin(dot(gp, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+        float gm = 1.0 + uGrain * 0.3 * gn;
+        k *= gm;
+        vec3 body = baseC * mix(0.8, 1.1, vEdge);
+        body = mix(vec3(dot(body, vec3(0.299, 0.587, 0.114))), body, 1.12);   // 彩度を少し上げる
+        vec3 warm = vec3(1.0, 0.95, 0.85);
+        // 白い紙の上では加算が効かず白に潰れるので、本体は不透明寄りで色を残し、発光は賞の色を帯びさせる
+        float al = min(1.0, g * k * mix(0.8, 1.0, vEdge) * 1.15);
+        vec3 tint = mix(baseC, warm, 0.45);
+        vec3 emi = (body * g * 0.12 + tint * core * (0.06 + 0.8 * vHot)) * k;
+        emi = 1.0 - exp(-emi * 1.8);   // 白に飛ばさず、なめらかに頭打ちにする（フィルム調の肩）
+        gl_FragColor = vec4(body * 0.92 * al + emi, al);
         return;
       }
       vec3 col = baseC * mix(uTrophy > 0.5 ? 0.85 : 0.62, 1.15, vEdge);
@@ -759,9 +799,10 @@ export class TitlePeel {
     geo.setAttribute('aN', new THREE.BufferAttribute(s.normal || (() => { const a = new Float32Array(N * 3); for (let i = 0; i < N; i++) a[i * 3 + 2] = 1; return a; })(), 3));
     this.count = N;
     this.uniforms.uSize = { value: s.size };
-    const U = { ...this.shared, uSize: this.uniforms.uSize, uViewH: this.uniforms.uViewH, tVideo: this.shared.tVideo, uRect: this.shared.uRect, uSide: { value: o.side }, uSpacing: this.shared.uSpacing, uBase: { value: o.base || new THREE.Vector3(0.94, 0.51, 0.19) }, uSurf: { value: s.normal ? 1 : 0 }, uGlow: { value: s.glow ? 1 : 0 }, uTrophy: { value: s.trophy ? 1 : 0 }, uDist: { value: 1.0 }, uTH: { value: parseFloat(new URLSearchParams(location.search).get('th')) || 0.55 }, uTSize: { value: parseFloat(new URLSearchParams(location.search).get('ts')) || 2.0 }, uHalo: { value: 0 }, uGlowK: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('glow')); return isNaN(g) ? 1.0 : g; })() } };
+    const U = { ...this.shared, uSize: this.uniforms.uSize, uViewH: this.uniforms.uViewH, tVideo: this.shared.tVideo, uRect: this.shared.uRect, uSide: { value: o.side }, uSpacing: this.shared.uSpacing, uBase: { value: o.base || new THREE.Vector3(0.94, 0.51, 0.19) }, uSurf: { value: s.normal ? 1 : 0 }, uGlow: { value: s.glow ? 1 : 0 }, uTrophy: { value: s.trophy ? 1 : 0 }, uDist: { value: 1.0 }, uTH: { value: parseFloat(new URLSearchParams(location.search).get('th')) || 0.55 }, uTSize: { value: parseFloat(new URLSearchParams(location.search).get('ts')) || 2.0 }, uHalo: { value: 0 }, uReal: { value: new URLSearchParams(location.search).get('real') === '1' ? 1 : 0 }, uGrain: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('grain')); return isNaN(g) ? 1.0 : g; })() }, uGlowK: { value: (() => { const g = parseFloat(new URLSearchParams(location.search).get('glow')); return isNaN(g) ? 1.0 : g; })() } };
     const pts = new THREE.Points(geo, new THREE.ShaderMaterial({
       vertexShader: vertDust, fragmentShader: fragDust, uniforms: U, transparent: true, depthWrite: !s.glow, depthTest: true,
+      ...(U.uReal.value ? { blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, depthWrite: false } : {}),
     }));
     pts.renderOrder = 3; pts.frustumCulled = false;
     if (s.trophy && U.uGlowK.value > 0) {
@@ -775,6 +816,39 @@ export class TitlePeel {
       }));
       halo.renderOrder = 4; halo.frustumCulled = false;
       this.group.add(halo);
+    }
+    if (s.trophy && U.uReal.value) {
+      // 接地の光（real=1）：トロフィーの足元に、賞の色の柔らかい光だまりと、ごく薄い影を置く。画面固定のトロフィーと同じ位置計算
+      const cg = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+        uniforms: { uSet: this.shared.uSet, uBase: U.uBase, uTH: U.uTH, uDist: U.uDist, uTime: this.uniforms.uTime, uQ: this.shared.uQ },
+        vertexShader: /* glsl */ `
+          uniform float uTH; uniform float uDist;
+          varying vec2 vP;
+          void main() {
+            vP = position.xy;
+            float dist = -(modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).z * uDist;
+            float S = uTH * 2.0 * dist / projectionMatrix[1][1];
+            vec3 c = vec3(0.0, (-0.5 + 0.04) * S, -dist);
+            gl_Position = projectionMatrix * vec4(c + vec3(position.x * 0.62 * S, position.y * 0.16 * S, 0.0), 1.0);
+          }`,
+        fragmentShader: /* glsl */ `
+          uniform float uSet; uniform float uQ; uniform float uTime; uniform vec3 uBase;
+          varying vec2 vP;
+          void main() {
+            float r2 = dot(vP, vP);
+            float on = smoothstep(0.6, 1.0, uQ) * (uSet < 0.0 ? 0.35 : 1.0);
+            float pulse = uSet < 0.0 ? 0.0 : exp(-uSet * 1.4);
+            float g = exp(-r2 * 3.2) * smoothstep(1.0, 0.7, sqrt(r2));
+            float breathe = 0.88 + 0.12 * sin(uTime * 1.3);
+            float sh = g * 0.16 * on;                                  // 影：中心を少し暗く
+            vec3 glow = mix(uBase, vec3(1.0, 0.92, 0.75), 0.35) * g * on * (0.32 + 0.5 * pulse) * breathe;
+            gl_FragColor = vec4(glow * 0.9, sh);
+          }`,
+        transparent: true, depthWrite: false, depthTest: false,
+        blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+      }));
+      cg.renderOrder = 2; cg.frustumCulled = false;
+      this.group.add(cg);
     }
     // 当て板：文字が抜けた場所から順に、紙面の色で隠す
     const geoP = new THREE.PlaneGeometry(o.w, o.h);

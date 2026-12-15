@@ -123,7 +123,9 @@ async function startDemo() {
   const fov = 40, camera = new THREE.PerspectiveCamera(fov, w / h, KS > 1 ? 10 : 0.01, KS > 1 ? 100000 : 100);
   const D0 = phone ? 1 / (1.8 * Math.tan(THREE.MathUtils.degToRad(fov / 2)) * (9 / 16)) : (ASPECT / 2) / Math.tan(THREE.MathUtils.degToRad(fov / 2)); // 賞状がちょうど枠いっぱいに見える距離（phone：画面の横幅の9割）
   const D = D0 * KS;
+  emerge.setRenderer?.(renderer);
   emerge.group.scale.setScalar(KS);
+  emerge.group.rotation.z = THREE.MathUtils.degToRad(parseFloat(params.get('rot')) || 0);   // 検証用：賞状（の演出側）を回して、トロフィーが賞状の向きに立つかを見る
   scene.add(emerge.group);
   glitch.mesh.position.z = 0.001;
   scene.add(glitch.mesh);
@@ -139,6 +141,8 @@ async function startDemo() {
     const k = mode === 'particles' ? 1 : 0.45;   // 背景の絵は画面に固定なので、板・窓では揺れを小さく
     const a = fixed ? 0 : Math.sin(ts / 2600) * 0.16 * k, b = fixed ? 0 : Math.cos(ts / 3300) * 0.07 * k;
     camera.position.set(Math.sin(a) * D, Math.sin(b) * D, Math.cos(a) * Math.cos(b) * D);
+    const tl = THREE.MathUtils.degToRad(parseFloat(params.get('tilt')) || 0);   // 検証用：カメラを賞状の手前（下側）へ傾けて、斜めから見る（背景の絵は平面のまま）
+    if (tl) camera.position.set(0, -Math.sin(tl) * D, Math.cos(tl) * D);
     camera.lookAt(0, 0, 0);
     renderer.render(scene, camera);
   }, renderer, camera));
@@ -156,6 +160,7 @@ async function startAR() {
   });
   const { renderer, scene, camera } = mindar;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  emerge.setRenderer?.(renderer);
   const anchor = mindar.addAnchor(0);
   // 追跡の姿勢に、追加の平滑化をかける（浮かんだ文字は、賞状から離れているので、小さな揺れが大きく見える）
   const smooth = new THREE.Group(); smooth.matrixAutoUpdate = false; scene.add(smooth);

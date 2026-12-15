@@ -393,6 +393,7 @@ const vertConf = /* glsl */ `
   uniform float uTrophy;
   uniform float uDist;
   uniform float uTH;
+  uniform float uStand;   // 1：賞状を床にしてトロフィーが立つ表示。紙吹雪は、トロフィーの上から賞状の法線方向へ噴き上がり、賞状へ落ちる
   attribute vec4 aRand;
   attribute vec3 aVel;
   varying vec3 vCol;
@@ -405,6 +406,7 @@ const vertConf = /* glsl */ `
     float t = uSet - 0.15 - delay;
     if (uSet < 0.0 || t < 0.0 || t > life) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vA = 0.0; vCol = vec3(0.0); vAng = 0.0; vTw = 0.0; return; }
     vec3 p0 = uHome + vec3((aRand.z - 0.5) * 0.72 * uBig, (aRand.w - 0.5) * 0.08 * uBig, 0.0);
+    if (uStand > 0.5 && uTrophy > 0.5) { float Hs = uTH * 0.8; p0 = vec3((aRand.z - 0.5) * 0.30 * Hs, (aRand.w - 0.5) * 0.30 * Hs, 0.92 * Hs); }
     float drag = 1.0 - exp(-t * 1.6);
     vec3 pos = p0 + aVel * drag / 1.6 + vec3(0.0, 0.0, -0.10 * t * t);
     float ph = aRand.y * 40.0;
@@ -417,7 +419,7 @@ const vertConf = /* glsl */ `
     vTw = 0.55 + 0.45 * sin(t * 9.0 + ph);
     vec4 mv = modelViewMatrix * vec4(pos, 1.0);
     float sizeK = 0.0065, trDist = 0.0;
-    if (uTrophy > 0.5) {
+    if (uTrophy > 0.5 && uStand < 0.5) {
       // 画面に固定：トロフィーの上あたりから噴き上がり、画面の下へ、ひらひら落ちる
       float dist = -(modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).z * uDist;
       float S = uTH * 2.0 * dist / projectionMatrix[1][1];
@@ -943,7 +945,7 @@ export class TitlePeel {
       cg.setAttribute('aVel', new THREE.BufferAttribute(cv, 3));
       const conf = new THREE.Points(cg, new THREE.ShaderMaterial({
         vertexShader: vertConf, fragmentShader: fragConf, transparent: true, depthWrite: false, depthTest: true,
-        uniforms: { uTrophy: U.uTrophy, uDist: U.uDist, uTH: U.uTH, uHome: this.shared.uHome, uSet: this.shared.uSet, uTime: this.shared.uTime, uBig: this.shared.uBig, uViewH: this.uniforms.uViewH, uBase: U.uBase },
+        uniforms: { uTrophy: U.uTrophy, uStand: U.uStand, uDist: U.uDist, uTH: U.uTH, uHome: this.shared.uHome, uSet: this.shared.uSet, uTime: this.shared.uTime, uBig: this.shared.uBig, uViewH: this.uniforms.uViewH, uBase: U.uBase },
       }));
       conf.renderOrder = 4; conf.frustumCulled = false;
       this.group.add(conf);

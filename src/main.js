@@ -150,34 +150,54 @@ async function startDemo() {
 
 async function startAR() {
   const { MindARThree } = await import('mindar-image-three');
+  // カメラの解像度：指定しないと、iPhone では 640×480 になりやすく、少し離れた賞状の特徴点が拾えず、認識がシビアになる。HD（1280×720）を希望する（&cam=0 で従来どおり）
+  if (params.get('cam') !== '0' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (c) => {
+      if (c && c.video && typeof c.video === 'object' && !c.video.width) c = { ...c, video: { ...c.video, width: { ideal: 1280 }, height: { ideal: 720 } } };
+      return gum(c).catch(() => gum(c && c.video ? { ...c, video: { facingMode: c.video.facingMode } } : c));
+    };
+  }
   const mindar = new MindARThree({
     container, imageTargetSrc: targetSrc,
     uiLoading: 'no', uiScanning: 'no', uiError: 'no',
     // 追従フィルターは MindAR の標準値（強く滑らかにすると遅れて横滑りして見える）
     filterMinCF: 0.001, filterBeta: 1000,
     // 認識の取りこぼしを減らし、見失ってもすぐには消さない
-    missTolerance: 40, warmupTolerance: 5,
+    missTolerance: 60, warmupTolerance: 2,
   });
   const { renderer, scene, camera } = mindar;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   emerge.setRenderer?.(renderer);
   const anchor = mindar.addAnchor(0);
-  // 追跡の姿勢に、追加の平滑化をかける（浮かんだ文字は、賞状から離れているので、小さな揺れが大きく見える）
   const smooth = new THREE.Group(); smooth.matrixAutoUpdate = false; scene.add(smooth);
   smooth.add(emerge.group);
   glitch.mesh.position.z = 0.001;
   smooth.add(glitch.mesh);
+  // 追跡の姿勢に、追加の平滑化をかける。「止まっているときは強く（小さな揺れを消す）、速く動かしているときは弱く（遅れて横滑りしない）」：One Euro フィルター
   const sp = new THREE.Vector3(), sq = new THREE.Quaternion(), ss = new THREE.Vector3();
   const tp = new THREE.Vector3(), tq = new THREE.Quaternion(), ts2 = new THREE.Vector3();
-  let sInit = false, sLast = performance.now();
-  const TAU = parseFloat(params.get("tau") || "0.12");   // 秒。大きいほど滑らか（遅れも増える）
+  let sInit = false, sLast = performance.now(), lostAt = 0;
+  let vP = 0, vR = 0;   // 姿勢の速さ（賞状の横幅／秒、ラジアン／秒）：ならしたもの
+  const TAU = parseFloat(params.get("tau") || "0.22");   // 秒。止まっているときの滑らかさ（大きいほど滑らか）
+  const BETA = parseFloat(params.get("beta") || "7");   // 動かしたときに、どれだけ素早く追うか（大きいほど遅れが少ない）
+  const fcMin = 1 / (2 * Math.PI * TAU);
+  const alphaOf = (dt, speed) => { const fc = fcMin + BETA * speed; const tc = 1 / (2 * Math.PI * fc); return 1 / (1 + tc / dt); };
   function smoothPose() {
-    const now = performance.now(), dt = Math.min(0.1, (now - sLast) / 1000); sLast = now;
+    const now = performance.now(), dt = Math.min(0.1, Math.max(0.001, (now - sLast) / 1000)); sLast = now;
     smooth.visible = anchor.group.visible;
-    if (!anchor.group.visible) { sInit = false; return; }
+    if (!anchor.group.visible) { if (!lostAt) lostAt = now; if (now - lostAt > 800) sInit = false; return; }
+    lostAt = 0;
     anchor.group.matrix.decompose(tp, tq, ts2);
-    if (!sInit) { sp.copy(tp); sq.copy(tq); ss.copy(ts2); sInit = true; }
-    else { const a = 1 - Math.exp(-dt / TAU); sp.lerp(tp, a); sq.slerp(tq, a); ss.lerp(ts2, a); }
+    if (!sInit) { sp.copy(tp); sq.copy(tq); ss.copy(ts2); sInit = true; vP = vR = 0; }
+    else {
+      const w = Math.max(ss.x, 1e-6);
+      const rawP = tp.distanceTo(sp) / w / dt, rawR = tq.angleTo(sq) / dt;
+      const a0 = 1 / (1 + (1 / (2 * Math.PI * 1.0)) / dt);   // 速さそのものも、ならす（1Hz）
+      vP += (rawP - vP) * a0; vR += (rawR - vR) * a0;
+      const aP = alphaOf(dt, vP), aR = alphaOf(dt, vR * 0.6);
+      sp.lerp(tp, aP); sq.slerp(tq, aR); ss.lerp(ts2, aP);
+    }
     smooth.matrix.compose(sp, sq, ss); smooth.matrixWorldNeedsUpdate = true;
   }
   anchor.onTargetFound = () => { hint.style.opacity = 0; if (emerge.state === 'hidden' && !emerge._started) { emerge._started = true; emerge.form(); } };

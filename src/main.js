@@ -13,7 +13,7 @@ import { GlitchPlane, GlitchEnvelope } from './glitch.js';
 //      &glitch=0 グリッチ無し  &step=粒の細かさ(px。小さいほど細かく重い)
 const params = new URLSearchParams(location.search);
 const isAR = params.has('ar');
-const targetSrc = params.get('target') || './targets/marker_a4.mind';
+const targetSrc = params.get('target') || './targets/marker_a4b.mind';
 const winner = params.get('name') || '';
 const award = AWARDS[params.get('award')] || AWARDS[DEFAULT_AWARD];
 const IMG = './targets/marker_a4.png';

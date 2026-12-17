@@ -146,6 +146,9 @@ export class PresidentShow {
   constructor(root, gltf, tgltf, nBody, nTrophy, sizeK = 1) {
     this.root = root;
     this.sizeK = sizeK;
+    this.tilt = 1;          // 0 で傾けない(横向きだけ正対)、1 でカメラの高さまで傾けて正対
+    this.flourish = 1;      // 大きくなる間に、余分に回る回数(0 で回さない)
+    this._qy = new THREE.Quaternion(); this._qt = new THREE.Quaternion(); this._up = new THREE.Vector3(0, 1, 0); this._ax = new THREE.Vector3();
     this.model = gltf.scene;
     root.add(this.model);
     this.t = -1; this.playing = false; this.ended = false;
@@ -358,7 +361,10 @@ export class PresidentShow {
       const c = this.root.worldToLocal(this.camera.getWorldPosition(new THREE.Vector3()));
       const face = Math.atan2(c.x - this.trophy.position.x, c.z - this.trophy.position.z) + this.handleAngle;   // 取っ手の向きに垂直な面を、カメラへ
       const wrap = (x) => Math.atan2(Math.sin(x), Math.cos(x));
-      target = spin + wrap(face - spin) * g;     // g: 0 は回転のまま、1 は正対
+      // g: 0 は回転のまま、1 は正対。大きくなる間に、もう 1 回転しながら正面で止まる(正対したことが分かりやすい)
+      target = face + (1 - g) * (wrap(spin - face) + Math.PI * 2 * this.flourish);
+      this._elev = Math.atan2(c.y - this.trophy.position.y, Math.hypot(c.x - this.trophy.position.x, c.z - this.trophy.position.z));
+      this._az = Math.atan2(c.x - this.trophy.position.x, c.z - this.trophy.position.z);
     }
     if (this._yaw === undefined || dt === 0) this._yaw = target;
     else { const wrap = (x) => Math.atan2(Math.sin(x), Math.cos(x)); this._yaw += wrap(target - this._yaw) * (1 - Math.exp(-dt * 6)); }
@@ -391,6 +397,14 @@ export class PresidentShow {
     this.trophy.scale.setScalar(s);
     this.trophy.position.copy(this.trophyBase);
     this.trophy.position.y = (this.trophyBase.y - TROPHY_H * 0.5) - TROPHY_DROP * g + s * 0.5;
-    this.trophy.rotation.y = this._trophyYaw(g, dt);
+    const yaw = this._trophyYaw(g, dt);
+    // 向き = まず Y まわりに回し、そのあと、カメラの方位に垂直な水平軸まわりに「顔を上げる」(カメラが上から覗くほど、トロフィーを後ろへ倒して、画面に正対させる)
+    this._qy.setFromAxisAngle(this._up, yaw);
+    if (this.camera && this.tilt > 0) {
+      const az = this._az || 0, el = (this._elev || 0) * this.tilt * g;
+      this._ax.set(Math.cos(az), 0, -Math.sin(az));     // 方位(sin az, 0, cos az)に垂直な水平軸
+      this._qt.setFromAxisAngle(this._ax, -el);
+      this.trophy.quaternion.copy(this._qt).multiply(this._qy);
+    } else this.trophy.quaternion.copy(this._qy);
   }
 }

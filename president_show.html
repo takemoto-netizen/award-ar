@@ -8,6 +8,12 @@
   html, body { margin: 0; height: 100%; background: #05070d; overflow: hidden; font-family: system-ui, "Hiragino Sans", "Yu Gothic", sans-serif; }
   #stage { position: fixed; inset: 0; }
   #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  /* タップを促す案内：読み取れた瞬間に、大きく・光って脈打つ */
+  #hint.tap { bottom: 12vh; }
+  #hint .pill { display: inline-block; padding: 16px 30px; border-radius: 999px; font-size: 22px; font-weight: 700; letter-spacing: .06em; line-height: 1.5; color: #fff6dc; background: rgba(20, 14, 0, .62); border: 2px solid #ffd36b; text-shadow: 0 0 10px rgba(255, 200, 80, .9), 0 1px 4px #000; animation: tapPulse 1.5s ease-in-out infinite; }
+  #hint .pill .ico { display: block; font-size: 34px; line-height: 1.1; animation: tapBob 1.5s ease-in-out infinite; }
+  @keyframes tapPulse { 0% { box-shadow: 0 0 0 0 rgba(255, 200, 80, .75), 0 0 18px rgba(255, 190, 60, .5); transform: scale(1); } 70% { box-shadow: 0 0 0 26px rgba(255, 200, 80, 0), 0 0 30px rgba(255, 190, 60, .8); transform: scale(1.05); } 100% { box-shadow: 0 0 0 0 rgba(255, 200, 80, 0), 0 0 18px rgba(255, 190, 60, .5); transform: scale(1); } }
+  @keyframes tapBob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
   #hint { position: fixed; left: 0; right: 0; bottom: 8vh; text-align: center; color: #ffe9b0; font-size: 16px; padding: 0 24px; text-shadow: 0 1px 6px #000; pointer-events: none; transition: opacity .4s; }
   #stats { position: fixed; left: 8px; top: 8px; color: #ffd98a; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre; text-shadow: 0 1px 4px #000; pointer-events: none; }
 </style>
@@ -25,7 +31,7 @@
 <div id="hint">読み込み中…</div>
 <script type="module">
 import * as THREE from 'three';
-import { PresidentShow } from './src/president_show.js?v=5';
+import { PresidentShow } from './src/president_show.js?v=6';
 
 // 使い方: ?demo=1 (PC・カメラなし。クリックで演出開始、ドラッグで回転) / ?ar=1 (賞状にかざして、画面をタップで演出開始)
 //   &auto=1 開いたらすぐ開始  &t=5.2 その時刻で止めて見る(確認用)  &scale=0.8 マーカー幅に対する社長の身長
@@ -59,9 +65,15 @@ let fps = 0, fpsT = performance.now(), fpsN = 0;
 function tickFps() { fpsN++; const n = performance.now(); if (n - fpsT > 500) { fps = fpsN * 1000 / (n - fpsT); fpsN = 0; fpsT = n; } }
 function updateStats() {
   if (!showStats) return;
-  statsEl.textContent = `show t: ${show && show.t >= 0 ? show.t.toFixed(1) : '-'} s   draw calls: ${renderer.info.render.calls}   fps: ${fps.toFixed(0)}   ver: ${show && show.float > 0 ? 'float' : 'fix'}-5`;
+  statsEl.textContent = `show t: ${show && show.t >= 0 ? show.t.toFixed(1) : '-'} s   draw calls: ${renderer.info.render.calls}   fps: ${fps.toFixed(0)}   ver: ${show && show.float > 0 ? 'float' : 'fix'}-6`;
 }
 
+const TAP_HTML = '<span class="pill"><span class="ico">👆</span>画面をタップして<br>演出をスタート</span>';
+function setHint(kind, text) {   // kind: 'tap' = タップを促す(大きく目立つ) / それ以外 = ふつうの案内
+  hint.className = kind === 'tap' ? 'tap' : '';
+  if (kind === 'tap') hint.innerHTML = TAP_HTML; else hint.textContent = text;
+  hint.style.opacity = 1;
+}
 function startShow() {
   if (!show) return;
   if (show.isIdle() || show.ended) { show.start(); hint.style.opacity = 0; }
@@ -90,7 +102,7 @@ async function startDemo() {
   addEventListener('pointermove', (e) => { if (!drag) return; moved += Math.abs(e.clientX - drag[0]) + Math.abs(e.clientY - drag[1]); az -= (e.clientX - drag[0]) * 0.008; el = Math.max(-1.2, Math.min(1.2, el + (e.clientY - drag[1]) * 0.005)); drag = [e.clientX, e.clientY]; });
   addEventListener('wheel', (e) => { dist = Math.max(0.3, Math.min(8, dist * (1 + e.deltaY * 0.001))); });
   addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
-  hint.textContent = '画面をクリック（タップ）で演出を開始 / ドラッグで回転';
+  setHint('tap'); hint.insertAdjacentHTML('beforeend', '<div style="margin-top:10px;font-size:13px;opacity:.8">ドラッグで視点を回転</div>');
   window.__show = show; window.__camera = camera; window.__cam = { get az() { return az; }, set az(v) { az = v; }, get el() { return el; }, set el(v) { el = v; }, get dist() { return dist; }, set dist(v) { dist = v; }, tgt };
   if (params.has('t')) { show.seek(parseFloat(params.get('t'))); hint.style.opacity = 0; }
   else if (params.get('auto') === '1') startShow();
@@ -169,9 +181,27 @@ async function startAR() {
   show.floatDist = parseFloat(params.get('fdist') || '0.5');  // カメラからの距離(マーカーまでの距離に対する割合)
   show.floatUp = parseFloat(params.get('fup') || '0');        // 中央からの上げ幅
   let found = false;
-  anchor.onTargetFound = () => { found = true; if (show.isIdle() || show.ended) { hint.textContent = '画面をタップして、演出を開始'; hint.style.opacity = 1; } else hint.style.opacity = 0; };
-  anchor.onTargetLost = () => { if (show.isIdle() || show.ended) { hint.textContent = '賞状にカメラをかざしてください'; hint.style.opacity = 1; } };
-  addEventListener('pointerdown', () => { if (found) startShow(); });
+  anchor.onTargetFound = () => { found = true; if (show.isIdle() || show.ended) setHint('tap'); else hint.style.opacity = 0; };
+  anchor.onTargetLost = () => { if (show.isIdle() || show.ended) setHint('scan', '賞状にカメラをかざしてください'); };
+  // タップ：演出を開始(終わったあとは、やり直し) / 横スワイプ：画面に浮かんだトロフィーを回す(離したあとも、勢いでしばらく回る)
+  document.body.style.touchAction = 'none';
+  const SPIN_K = parseFloat(params.get('swipe') || '0.012');   // 1 ピクセルあたりの回転量(rad)。大きいほど、よく回る
+  let pd = null;
+  addEventListener('pointerdown', (e) => { pd = { x: e.clientX, y: e.clientY, t: performance.now(), lx: e.clientX, lt: performance.now(), moved: 0, vel: 0 }; if (show) show.userVel = 0; });
+  addEventListener('pointermove', (e) => {
+    if (!pd) return;
+    const now = performance.now(), dx = e.clientX - pd.lx, dy = e.clientY - pd.y;
+    pd.moved = Math.hypot(e.clientX - pd.x, dy);
+    if (show && show.canSpin() && dx) { const dt = Math.max(0.008, (now - pd.lt) / 1000); show.spinBy(dx * SPIN_K); pd.vel = pd.vel * 0.6 + (dx * SPIN_K / dt) * 0.4; }
+    pd.lx = e.clientX; pd.lt = now;
+  });
+  const endPointer = () => {
+    if (!pd) return; const now = performance.now();
+    if (pd.moved < 10 && now - pd.t < 500) { if (found) startShow(); }
+    else if (show && show.canSpin() && now - pd.lt < 120) show.userVel = Math.max(-8, Math.min(8, pd.vel));   // 止めてから離したときは、勢いなし
+    pd = null;
+  };
+  addEventListener('pointerup', endPointer); addEventListener('pointercancel', endPointer);
   try { await mindar.start(); }
   catch (e) { hint.textContent = 'カメラを起動できません。標準ブラウザ(iPhone は Safari、Android は Chrome)で開き直してください。'; console.error(e); return; }
   hint.textContent = '賞状にカメラをかざしてください';

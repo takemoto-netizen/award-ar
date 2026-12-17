@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>PRESIDENT SHOW</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05070d; overflow: hidden; font-family: system-ui, "Hiragino Sans", "Yu Gothic", sans-serif; }
+  #stage { position: fixed; inset: 0; }
+  #stage video, #stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 8vh; text-align: center; color: #ffe9b0; font-size: 16px; padding: 0 24px; text-shadow: 0 1px 6px #000; pointer-events: none; transition: opacity .4s; }
+  #stats { position: fixed; left: 8px; top: 8px; color: #ffd98a; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre; text-shadow: 0 1px 4px #000; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.js",
+  "three/addons/": "./vendor/addons/",
+  "mindar-image-three": "./vendor/mindar-image-three.prod.js"
+} }
+</script>
+</head>
+<body>
+<div id="stage"></div>
+<div id="stats"></div>
+<div id="hint">読み込み中…</div>
+<script type="module">
+import * as THREE from 'three';
+import { PresidentShow } from './src/president_show.js';
+
+// 使い方: ?demo=1 (PC・カメラなし。クリックで演出開始、ドラッグで回転) / ?ar=1 (賞状にかざして、画面をタップで演出開始)
+//   &auto=1 開いたらすぐ開始  &t=5.2 その時刻で止めて見る(確認用)  &scale=0.8 マーカー幅に対する社長の身長
+//   &light=1 明るさ  &fps=1 統計表示  &model=./models/president_show.glb  &n=9000 社長の粒の数  &focus=head
+const params = new URLSearchParams(location.search);
+const isAR = params.get('ar') === '1';
+const modelSrc = params.get('model') || './models/president_show.glb';
+const targetSrc = params.get('target') || './targets/marker_a4b.mind';
+const SCALE = parseFloat(params.get('scale') || '0.8');
+const NB = parseInt(params.get('n') || '14000');
+const NT = parseInt(params.get('nt') || '11000');
+const PS = parseFloat(params.get('ps') || '1');   // 粒の大きさの倍率（小さいほど繊細）
+const container = document.getElementById('stage');
+const hint = document.getElementById('hint');
+const statsEl = document.getElementById('stats');
+const showStats = !isAR || params.has('fps');
+if (!showStats) statsEl.style.display = 'none';
+
+let scene, camera, renderer, root, show;
+const clock = new THREE.Clock();
+
+function addLights(sc) {
+  const L = parseFloat(params.get('light') || '1');
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+  sc.add(new THREE.HemisphereLight(0xffffff, 0x445566, 0.9 * L));
+  const d = new THREE.DirectionalLight(0xffffff, 1.5 * L); d.position.set(0.5, 1, 2); sc.add(d);
+  const r = new THREE.DirectionalLight(0x99bbff, 0.6 * L); r.position.set(-1, 0.5, -1); sc.add(r);
+}
+
+let fps = 0, fpsT = performance.now(), fpsN = 0;
+function tickFps() { fpsN++; const n = performance.now(); if (n - fpsT > 500) { fps = fpsN * 1000 / (n - fpsT); fpsN = 0; fpsT = n; } }
+function updateStats() {
+  if (!showStats) return;
+  statsEl.textContent = `show t: ${show && show.t >= 0 ? show.t.toFixed(1) : '-'} s   draw calls: ${renderer.info.render.calls}   fps: ${fps.toFixed(0)}`;
+}
+
+function startShow() {
+  if (!show) return;
+  if (show.isIdle() || show.ended) { show.start(); hint.style.opacity = 0; }
+}
+
+async function startDemo() {
+  scene = new THREE.Scene(); scene.background = new THREE.Color(0x0a0e18);
+  camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.01, 50);
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setSize(innerWidth, innerHeight);
+  container.appendChild(renderer.domElement);
+  addLights(scene);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(0.45, 48), new THREE.MeshBasicMaterial({ color: 0x15233a }));
+  floor.rotation.x = -Math.PI / 2; scene.add(floor);
+  root = new THREE.Group(); scene.add(root);
+  show = await PresidentShow.load({ root, modelUrl: modelSrc, nBody: NB, nTrophy: NT, sizeK: PS });
+  let az = parseFloat(params.get('az') || '0'), el = 0.1, dist = 3.2; const tgt = new THREE.Vector3(0, 0.55, 0);
+  if (params.get('focus') === 'head') { dist = 0.8; tgt.set(0, 0.88, 0); }
+  const apply = () => {
+    camera.position.set(tgt.x + dist * Math.sin(az) * Math.cos(el), tgt.y + dist * Math.sin(el), tgt.z + dist * Math.cos(az) * Math.cos(el));
+    camera.lookAt(tgt);
+  };
+  let drag = null, moved = 0;
+  renderer.domElement.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; moved = 0; });
+  addEventListener('pointerup', () => { if (drag && moved < 5) startShow(); drag = null; });
+  addEventListener('pointermove', (e) => { if (!drag) return; moved += Math.abs(e.clientX - drag[0]) + Math.abs(e.clientY - drag[1]); az -= (e.clientX - drag[0]) * 0.008; el = Math.max(-1.2, Math.min(1.2, el + (e.clientY - drag[1]) * 0.005)); drag = [e.clientX, e.clientY]; });
+  addEventListener('wheel', (e) => { dist = Math.max(0.3, Math.min(8, dist * (1 + e.deltaY * 0.001))); });
+  addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+  hint.textContent = '画面をクリック（タップ）で演出を開始 / ドラッグで回転';
+  window.__show = show; window.__camera = camera; window.__cam = { get az() { return az; }, set az(v) { az = v; }, get el() { return el; }, set el(v) { el = v; }, get dist() { return dist; }, set dist(v) { dist = v; }, tgt };
+  if (params.has('t')) { show.seek(parseFloat(params.get('t'))); hint.style.opacity = 0; }
+  else if (params.get('auto') === '1') startShow();
+  renderer.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), 0.1);
+    apply(); show.update(dt, renderer.domElement.height, camera); renderer.render(scene, camera); tickFps(); updateStats();
+  });
+}
+
+async function startAR() {
+  const { MindARThree } = await import('mindar-image-three');
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    const gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = (c) => {
+      if (c && c.video && typeof c.video === 'object' && !c.video.width) c = { ...c, video: { ...c.video, width: { ideal: 1280 }, height: { ideal: 720 } } };
+      return gum(c).catch(() => gum(c && c.video ? { ...c, video: { facingMode: c.video.facingMode } } : c));
+    };
+  }
+  const mindar = new MindARThree({ container, imageTargetSrc: targetSrc, uiLoading: 'no', uiScanning: 'no', uiError: 'no', missTolerance: 60, warmupTolerance: 2 });
+  ({ renderer, scene, camera } = mindar);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  addLights(scene);
+  const anchor = mindar.addAnchor(0);
+  // マーカー(紙)は XY 平面、手前が +Z。立たせるため X 軸まわりに 90°回す。身長1.0 = マーカー幅 x SCALE
+  root = new THREE.Group(); root.rotation.x = Math.PI / 2; root.scale.setScalar(SCALE);
+  anchor.group.add(root);
+  show = await PresidentShow.load({ root, modelUrl: modelSrc, nBody: NB, nTrophy: NT, sizeK: PS });
+  window.__show = show;
+  let found = false;
+  anchor.onTargetFound = () => { found = true; if (show.isIdle() || show.ended) { hint.textContent = '画面をタップして、演出を開始'; hint.style.opacity = 1; } else hint.style.opacity = 0; };
+  anchor.onTargetLost = () => { if (show.isIdle() || show.ended) { hint.textContent = '賞状にカメラをかざしてください'; hint.style.opacity = 1; } };
+  addEventListener('pointerdown', () => { if (found) startShow(); });
+  try { await mindar.start(); }
+  catch (e) { hint.textContent = 'カメラを起動できません。標準ブラウザ(iPhone は Safari、Android は Chrome)で開き直してください。'; console.error(e); return; }
+  hint.textContent = '賞状にカメラをかざしてください';
+  renderer.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), 0.1);
+    show.update(dt, renderer.domElement.height, camera);
+    renderer.render(scene, camera); tickFps(); updateStats();
+  });
+}
+
+(isAR ? startAR() : startDemo()).catch((e) => { hint.textContent = 'エラー: ' + (e && e.message || e); console.error(e); });
+</script>
+</body>
+</html>

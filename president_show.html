@@ -25,7 +25,7 @@
 <div id="hint">読み込み中…</div>
 <script type="module">
 import * as THREE from 'three';
-import { PresidentShow } from './src/president_show.js?v=3';
+import { PresidentShow } from './src/president_show.js?v=4';
 
 // 使い方: ?demo=1 (PC・カメラなし。クリックで演出開始、ドラッグで回転) / ?ar=1 (賞状にかざして、画面をタップで演出開始)
 //   &auto=1 開いたらすぐ開始  &t=5.2 その時刻で止めて見る(確認用)  &scale=0.8 マーカー幅に対する社長の身長
@@ -123,6 +123,8 @@ async function startAR() {
   const TAU = parseFloat(params.get('tau') || '0.60');   // 秒。止まっているときの滑らかさ(大きいほど滑らか)
   const BETA = parseFloat(params.get('beta') || '3');    // 動かしたときの追従の速さ(大きいほど遅れが少ない)
   const LEAD = parseFloat(params.get('lead') || '0.06'); // 秒。姿勢計算の遅れを見越した先読み(0 で無し)
+  const DEADP = parseFloat(params.get('dead') || '0.004');                  // 位置の不感帯(賞状の横幅に対する割合)
+  const DEADR = parseFloat(params.get('deadr') || '0.6') * Math.PI / 180;   // 向きの不感帯(度)
   const fcMin = 1 / (2 * Math.PI * TAU);
   const alphaOf = (dt, speed) => { const fc = fcMin + BETA * speed; const tc = 1 / (2 * Math.PI * fc); return 1 / (1 + tc / dt); };
   const sp = new THREE.Vector3(), sq = new THREE.Quaternion(), ss = new THREE.Vector3();
@@ -131,10 +133,17 @@ async function startAR() {
   let sInit = false, sLast = performance.now(), lostAt = 0, vP = 0, vR = 0;
   function smoothPose() {
     const now = performance.now(), dt = Math.min(0.1, Math.max(0.001, (now - sLast) / 1000)); sLast = now;
-    smooth.visible = anchor.group.visible;
-    if (!anchor.group.visible) { if (!lostAt) lostAt = now; if (now - lostAt > 800) sInit = false; return; }   // 見失ってすぐは姿勢を保つ。長く見失ったら、再取得時に合わせ直す
+    // トロフィーが画面に浮かんでいる間(大きくなり始めてから)は、マーカーを見失っても、最後の姿勢のまま表示を続ける
+    const floating = show && show.t > 8.8 && (show.playing || show.ended);
+    smooth.visible = anchor.group.visible || (floating && sInit);
+    if (!anchor.group.visible) { if (floating) return; if (!lostAt) lostAt = now; if (now - lostAt > 800) sInit = false; return; }   // 見失ってすぐは姿勢を保つ。長く見失ったら、再取得時に合わせ直す
     lostAt = 0;
     anchor.group.matrix.decompose(tp, tq, ts2);
+    if (sInit) {   // 不感帯：ごく小さなずれ(検出のノイズ)は無視して、その分だけ引いた先を目標にする。止まっているときは、完全に静止する
+      const w0 = Math.max(ss.x, 1e-6);
+      const eP = tp.distanceTo(sp) / w0; if (eP > 0) tp.lerpVectors(sp, tp, Math.max(0, 1 - DEADP / eP));
+      const eR = tq.angleTo(sq); if (eR > 0) tq.copy(sq).slerp(tq.clone(), Math.max(0, 1 - DEADR / eR));
+    }
     if (!sInit) { sp.copy(tp); sq.copy(tq); ss.copy(ts2); sInit = true; vP = vR = 0; pvel.set(0, 0, 0); qVel.identity(); pPrev.copy(sp); qPrev.copy(sq); }
     else {
       const w = Math.max(ss.x, 1e-6);
@@ -155,6 +164,10 @@ async function startAR() {
   window.__show = show;
   show.tilt = parseFloat(params.get('tilt') || '1');         // トロフィーの傾き(0〜1)
   show.flourish = parseFloat(params.get('spin') || '1');     // 大きくなる間の余分な回転数
+  show.float = parseFloat(params.get('float') || '1');       // 1: 画面中央に浮かぶ / 0: マーカーの上のまま
+  show.floatSize = parseFloat(params.get('fsize') || '0.42'); // 画面の高さに対するトロフィーの高さ
+  show.floatDist = parseFloat(params.get('fdist') || '0.7');  // カメラからの距離(マーカーまでの距離に対する割合)
+  show.floatUp = parseFloat(params.get('fup') || '0');        // 中央からの上げ幅
   let found = false;
   anchor.onTargetFound = () => { found = true; if (show.isIdle() || show.ended) { hint.textContent = '画面をタップして、演出を開始'; hint.style.opacity = 1; } else hint.style.opacity = 0; };
   anchor.onTargetLost = () => { if (show.isIdle() || show.ended) { hint.textContent = '賞状にカメラをかざしてください'; hint.style.opacity = 1; } };

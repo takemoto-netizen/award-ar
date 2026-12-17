@@ -25,7 +25,7 @@
 <div id="hint">読み込み中…</div>
 <script type="module">
 import * as THREE from 'three';
-import { PresidentShow } from './src/president_show.js';
+import { PresidentShow } from './src/president_show.js?v=3';
 
 // 使い方: ?demo=1 (PC・カメラなし。クリックで演出開始、ドラッグで回転) / ?ar=1 (賞状にかざして、画面をタップで演出開始)
 //   &auto=1 開いたらすぐ開始  &t=5.2 その時刻で止めて見る(確認用)  &scale=0.8 マーカー幅に対する社長の身長
@@ -120,8 +120,8 @@ async function startAR() {
   root = new THREE.Group(); root.rotation.x = Math.PI / 2; root.scale.setScalar(SCALE);
   smooth.add(root);
   // One Euro フィルター：止まっているときは強く(揺れを消す)、速く動かしたときは弱く(遅れない)。賞状側(main.js)と同じ
-  const TAU = parseFloat(params.get('tau') || '0.30');   // 秒。止まっているときの滑らかさ(大きいほど滑らか)
-  const BETA = parseFloat(params.get('beta') || '5');    // 動かしたときの追従の速さ(大きいほど遅れが少ない)
+  const TAU = parseFloat(params.get('tau') || '0.60');   // 秒。止まっているときの滑らかさ(大きいほど滑らか)
+  const BETA = parseFloat(params.get('beta') || '3');    // 動かしたときの追従の速さ(大きいほど遅れが少ない)
   const LEAD = parseFloat(params.get('lead') || '0.06'); // 秒。姿勢計算の遅れを見越した先読み(0 で無し)
   const fcMin = 1 / (2 * Math.PI * TAU);
   const alphaOf = (dt, speed) => { const fc = fcMin + BETA * speed; const tc = 1 / (2 * Math.PI * fc); return 1 / (1 + tc / dt); };
@@ -153,6 +153,8 @@ async function startAR() {
   }
   show = await PresidentShow.load({ root, modelUrl: modelSrc, nBody: NB, nTrophy: NT, sizeK: PS });
   window.__show = show;
+  show.tilt = parseFloat(params.get('tilt') || '1');         // トロフィーの傾き(0〜1)
+  show.flourish = parseFloat(params.get('spin') || '1');     // 大きくなる間の余分な回転数
   let found = false;
   anchor.onTargetFound = () => { found = true; if (show.isIdle() || show.ended) { hint.textContent = '画面をタップして、演出を開始'; hint.style.opacity = 1; } else hint.style.opacity = 0; };
   anchor.onTargetLost = () => { if (show.isIdle() || show.ended) { hint.textContent = '賞状にカメラをかざしてください'; hint.style.opacity = 1; } };

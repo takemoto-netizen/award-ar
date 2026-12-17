@@ -148,6 +148,11 @@ export class PresidentShow {
     this.sizeK = sizeK;
     this.tilt = 1;          // 0 で傾けない(横向きだけ正対)、1 でカメラの高さまで傾けて正対
     this.flourish = 1;      // 大きくなる間に、余分に回る回数(0 で回さない)
+    this.float = 1;         // 1: 大きくなる間に、マーカーを離れて、画面の中央に浮かぶ(0 で、マーカーの上のまま)
+    this.floatSize = 0.42;  // 画面の高さに対する、トロフィーの高さ
+    this.floatDist = 0.7;   // カメラからの距離(マーカーまでの距離に対する割合)
+    this.floatUp = 0.0;     // 画面中央からの上げ幅(トロフィーの高さに対する割合)
+    this._v1 = new THREE.Vector3(); this._v2 = new THREE.Vector3(); this._v3 = new THREE.Vector3(); this._v4 = new THREE.Vector3(); this._v5 = new THREE.Vector3();
     this._qy = new THREE.Quaternion(); this._qt = new THREE.Quaternion(); this._up = new THREE.Vector3(0, 1, 0); this._ax = new THREE.Vector3();
     this.model = gltf.scene;
     root.add(this.model);
@@ -397,6 +402,21 @@ export class PresidentShow {
     this.trophy.scale.setScalar(s);
     this.trophy.position.copy(this.trophyBase);
     this.trophy.position.y = (this.trophyBase.y - TROPHY_H * 0.5) - TROPHY_DROP * g + s * 0.5;
+    // マーカーを離れて、画面の中央に浮かぶ：カメラの正面、一定の距離に移す。大きさは「画面の高さの何割か」で決める(スマホとの距離が変わっても、同じ見え方)
+    if (this.camera && this.float > 0 && g > 0) {
+      this.root.updateWorldMatrix(true, false); this.camera.updateMatrixWorld(true);
+      const cw = this.camera.getWorldPosition(this._v1);
+      const fw = this._v2.set(0, 0, -1).transformDirection(this.camera.matrixWorld);
+      const c = this.root.worldToLocal(this._v3.copy(cw));
+      const far = this.root.worldToLocal(this._v4.copy(cw).add(fw));
+      const dir = far.sub(c).normalize();                         // カメラの向き(root の座標系)
+      const D = Math.max(0.3, c.length() * this.floatDist);        // マーカーより手前、カメラの近く
+      const sF = this.floatSize * 2 * Math.tan(this.camera.fov * Math.PI / 360) * D;
+      const e = g * this.float;
+      this._v5.copy(c).addScaledVector(dir, D); this._v5.y += this.floatUp * sF;   // 画面の中央(少しだけ上げる)
+      this.trophy.position.lerp(this._v5, e);
+      this.trophy.scale.setScalar(s + (sF - s) * e);
+    }
     const yaw = this._trophyYaw(g, dt);
     // 向き = まず Y まわりに回し、そのあと、カメラの方位に垂直な水平軸まわりに「顔を上げる」(カメラが上から覗くほど、トロフィーを後ろへ倒して、画面に正対させる)
     this._qy.setFromAxisAngle(this._up, yaw);

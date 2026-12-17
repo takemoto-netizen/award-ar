@@ -25,7 +25,7 @@
 <div id="hint">読み込み中…</div>
 <script type="module">
 import * as THREE from 'three';
-import { PresidentShow } from './src/president_show.js?v=4';
+import { PresidentShow } from './src/president_show.js?v=5';
 
 // 使い方: ?demo=1 (PC・カメラなし。クリックで演出開始、ドラッグで回転) / ?ar=1 (賞状にかざして、画面をタップで演出開始)
 //   &auto=1 開いたらすぐ開始  &t=5.2 その時刻で止めて見る(確認用)  &scale=0.8 マーカー幅に対する社長の身長
@@ -36,7 +36,7 @@ const modelSrc = params.get('model') || './models/president_show.glb';
 const targetSrc = params.get('target') || './targets/marker_a4b.mind';
 const SCALE = parseFloat(params.get('scale') || '0.8');
 const NB = parseInt(params.get('n') || '14000');
-const NT = parseInt(params.get('nt') || '11000');
+const NT = parseInt(params.get('nt') || '16000');
 const PS = parseFloat(params.get('ps') || '1');   // 粒の大きさの倍率（小さいほど繊細）
 const container = document.getElementById('stage');
 const hint = document.getElementById('hint');
@@ -59,7 +59,7 @@ let fps = 0, fpsT = performance.now(), fpsN = 0;
 function tickFps() { fpsN++; const n = performance.now(); if (n - fpsT > 500) { fps = fpsN * 1000 / (n - fpsT); fpsN = 0; fpsT = n; } }
 function updateStats() {
   if (!showStats) return;
-  statsEl.textContent = `show t: ${show && show.t >= 0 ? show.t.toFixed(1) : '-'} s   draw calls: ${renderer.info.render.calls}   fps: ${fps.toFixed(0)}`;
+  statsEl.textContent = `show t: ${show && show.t >= 0 ? show.t.toFixed(1) : '-'} s   draw calls: ${renderer.info.render.calls}   fps: ${fps.toFixed(0)}   ver: ${show && show.float > 0 ? 'float' : 'fix'}-5`;
 }
 
 function startShow() {
@@ -165,8 +165,8 @@ async function startAR() {
   show.tilt = parseFloat(params.get('tilt') || '1');         // トロフィーの傾き(0〜1)
   show.flourish = parseFloat(params.get('spin') || '1');     // 大きくなる間の余分な回転数
   show.float = parseFloat(params.get('float') || '1');       // 1: 画面中央に浮かぶ / 0: マーカーの上のまま
-  show.floatSize = parseFloat(params.get('fsize') || '0.42'); // 画面の高さに対するトロフィーの高さ
-  show.floatDist = parseFloat(params.get('fdist') || '0.7');  // カメラからの距離(マーカーまでの距離に対する割合)
+  show.floatSize = parseFloat(params.get('fsize') || '0.7'); // 画面の高さに対するトロフィーの高さ
+  show.floatDist = parseFloat(params.get('fdist') || '0.5');  // カメラからの距離(マーカーまでの距離に対する割合)
   show.floatUp = parseFloat(params.get('fup') || '0');        // 中央からの上げ幅
   let found = false;
   anchor.onTargetFound = () => { found = true; if (show.isIdle() || show.ended) { hint.textContent = '画面をタップして、演出を開始'; hint.style.opacity = 1; } else hint.style.opacity = 0; };

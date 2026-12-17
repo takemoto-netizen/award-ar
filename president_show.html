@@ -109,14 +109,48 @@ async function startAR() {
       return gum(c).catch(() => gum(c && c.video ? { ...c, video: { facingMode: c.video.facingMode } } : c));
     };
   }
-  const mindar = new MindARThree({ container, imageTargetSrc: targetSrc, uiLoading: 'no', uiScanning: 'no', uiError: 'no', missTolerance: 60, warmupTolerance: 2 });
+  const mindar = new MindARThree({ container, imageTargetSrc: targetSrc, uiLoading: 'no', uiScanning: 'no', uiError: 'no', filterMinCF: 0.001, filterBeta: 1000, missTolerance: 60, warmupTolerance: 2 });
   ({ renderer, scene, camera } = mindar);
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   addLights(scene);
   const anchor = mindar.addAnchor(0);
   // マーカー(紙)は XY 平面、手前が +Z。立たせるため X 軸まわりに 90°回す。身長1.0 = マーカー幅 x SCALE
+  // 追跡の姿勢は、そのまま使うと小さく揺れる(特に背の高い社長は、先端ほど大きく揺れる)ので、smooth グループ経由で平滑化する
+  const smooth = new THREE.Group(); smooth.matrixAutoUpdate = false; scene.add(smooth);
   root = new THREE.Group(); root.rotation.x = Math.PI / 2; root.scale.setScalar(SCALE);
-  anchor.group.add(root);
+  smooth.add(root);
+  // One Euro フィルター：止まっているときは強く(揺れを消す)、速く動かしたときは弱く(遅れない)。賞状側(main.js)と同じ
+  const TAU = parseFloat(params.get('tau') || '0.30');   // 秒。止まっているときの滑らかさ(大きいほど滑らか)
+  const BETA = parseFloat(params.get('beta') || '5');    // 動かしたときの追従の速さ(大きいほど遅れが少ない)
+  const LEAD = parseFloat(params.get('lead') || '0.06'); // 秒。姿勢計算の遅れを見越した先読み(0 で無し)
+  const fcMin = 1 / (2 * Math.PI * TAU);
+  const alphaOf = (dt, speed) => { const fc = fcMin + BETA * speed; const tc = 1 / (2 * Math.PI * fc); return 1 / (1 + tc / dt); };
+  const sp = new THREE.Vector3(), sq = new THREE.Quaternion(), ss = new THREE.Vector3();
+  const tp = new THREE.Vector3(), tq = new THREE.Quaternion(), ts2 = new THREE.Vector3();
+  const pvel = new THREE.Vector3(), pPrev = new THREE.Vector3(), qPrev = new THREE.Quaternion(), qVel = new THREE.Quaternion(), qI = new THREE.Quaternion(), dq = new THREE.Quaternion(), pp = new THREE.Vector3(), pq = new THREE.Quaternion();
+  let sInit = false, sLast = performance.now(), lostAt = 0, vP = 0, vR = 0;
+  function smoothPose() {
+    const now = performance.now(), dt = Math.min(0.1, Math.max(0.001, (now - sLast) / 1000)); sLast = now;
+    smooth.visible = anchor.group.visible;
+    if (!anchor.group.visible) { if (!lostAt) lostAt = now; if (now - lostAt > 800) sInit = false; return; }   // 見失ってすぐは姿勢を保つ。長く見失ったら、再取得時に合わせ直す
+    lostAt = 0;
+    anchor.group.matrix.decompose(tp, tq, ts2);
+    if (!sInit) { sp.copy(tp); sq.copy(tq); ss.copy(ts2); sInit = true; vP = vR = 0; pvel.set(0, 0, 0); qVel.identity(); pPrev.copy(sp); qPrev.copy(sq); }
+    else {
+      const w = Math.max(ss.x, 1e-6);
+      const rawP = tp.distanceTo(sp) / w / dt, rawR = tq.angleTo(sq) / dt;
+      const a0 = 1 / (1 + (1 / (2 * Math.PI * 1.0)) / dt);
+      vP += (rawP - vP) * a0; vR += (rawR - vR) * a0;
+      const aP = alphaOf(dt, vP), aR = alphaOf(dt, vR * 0.6);
+      sp.lerp(tp, aP); sq.slerp(tq, aR); ss.lerp(ts2, aP);
+    }
+    pvel.lerp(sp.clone().sub(pPrev).divideScalar(dt), 0.3); dq.copy(qPrev).invert().multiply(sq); qVel.slerp(dq, 0.3);
+    pPrev.copy(sp); qPrev.copy(sq);
+    const gate = Math.min(1, Math.max(0, (vP - 0.4) / 0.5)) * LEAD;   // 動いているときだけ先読み
+    pp.copy(sp).addScaledVector(pvel, gate);
+    pq.copy(sq).multiply(qI.identity().slerp(qVel, Math.min(3, gate / dt)));
+    smooth.matrix.compose(pp, pq, ss); smooth.matrixWorldNeedsUpdate = true;
+  }
   show = await PresidentShow.load({ root, modelUrl: modelSrc, nBody: NB, nTrophy: NT, sizeK: PS });
   window.__show = show;
   let found = false;
@@ -128,6 +162,7 @@ async function startAR() {
   hint.textContent = '賞状にカメラをかざしてください';
   renderer.setAnimationLoop(() => {
     const dt = Math.min(clock.getDelta(), 0.1);
+    smoothPose();
     show.update(dt, renderer.domElement.height, camera);
     renderer.render(scene, camera); tickFps(); updateStats();
   });

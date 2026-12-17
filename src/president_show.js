@@ -135,7 +135,7 @@ const randAttr = (n) => { const r = new Float32Array(n * 4); for (let i = 0; i <
 
 export class PresidentShow {
   // sizeK: 粒の大きさの倍率（1 が標準、小さいほど繊細）。nBody / nTrophy: 粒の数
-  static async load({ root, modelUrl, trophyUrl = './targets/trophy2.glb', nBody = 14000, nTrophy = 11000, sizeK = 1 }) {
+  static async load({ root, modelUrl, trophyUrl = './targets/trophy2.glb', nBody = 14000, nTrophy = 16000, sizeK = 1 }) {
     const loader = new GLTFLoader();
     const gltf = await loader.loadAsync(modelUrl);
     let tgltf;
@@ -149,8 +149,8 @@ export class PresidentShow {
     this.tilt = 1;          // 0 で傾けない(横向きだけ正対)、1 でカメラの高さまで傾けて正対
     this.flourish = 1;      // 大きくなる間に、余分に回る回数(0 で回さない)
     this.float = 1;         // 1: 大きくなる間に、マーカーを離れて、画面の中央に浮かぶ(0 で、マーカーの上のまま)
-    this.floatSize = 0.42;  // 画面の高さに対する、トロフィーの高さ
-    this.floatDist = 0.7;   // カメラからの距離(マーカーまでの距離に対する割合)
+    this.floatSize = 0.7;   // 画面の高さに対する、トロフィーの高さ
+    this.floatDist = 0.5;   // カメラからの距離(マーカーまでの距離に対する割合)
     this.floatUp = 0.0;     // 画面中央からの上げ幅(トロフィーの高さに対する割合)
     this._v1 = new THREE.Vector3(); this._v2 = new THREE.Vector3(); this._v3 = new THREE.Vector3(); this._v4 = new THREE.Vector3(); this._v5 = new THREE.Vector3();
     this._qy = new THREE.Quaternion(); this._qt = new THREE.Quaternion(); this._up = new THREE.Vector3(0, 1, 0); this._ax = new THREE.Vector3();
@@ -414,10 +414,11 @@ export class PresidentShow {
       const sF = this.floatSize * 2 * Math.tan(this.camera.fov * Math.PI / 360) * D;
       const e = g * this.float;
       this._v5.copy(c).addScaledVector(dir, D); this._v5.y += this.floatUp * sF;   // 画面の中央(少しだけ上げる)
+      this._v5.y += 0.015 * sF * Math.sin(this.pu.uTime.value * 1.6);              // 浮いている感じ：ゆっくり上下する
       this.trophy.position.lerp(this._v5, e);
       this.trophy.scale.setScalar(s + (sF - s) * e);
     }
-    const yaw = this._trophyYaw(g, dt);
+    const yaw = this._trophyYaw(g, dt) + 0.2 * Math.sin(this.pu.uTime.value * 0.9) * g * (this.float > 0 ? 1 : 0);   // 正面を中心に、わずかに左右へ揺れる
     // 向き = まず Y まわりに回し、そのあと、カメラの方位に垂直な水平軸まわりに「顔を上げる」(カメラが上から覗くほど、トロフィーを後ろへ倒して、画面に正対させる)
     this._qy.setFromAxisAngle(this._up, yaw);
     if (this.camera && this.tilt > 0) {
